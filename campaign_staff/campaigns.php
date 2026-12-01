@@ -6,6 +6,77 @@ requireRole('campaign_staff');
 $db  = getApplicationDB();
 $uid = $user['id'];
 
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        setFlash('danger', 'Invalid security token. Refresh the page and try again.');
+        redirect(SITE_URL . '/campaign_staff/campaigns.php');
+    }
+
+    if (($_POST['action'] ?? '') !== 'delete') {
+        setFlash('danger', 'Invalid action.');
+        redirect(SITE_URL . '/campaign_staff/campaigns.php');
+    }
+
+    $campaignId = (int)($_POST['campaign_id'] ?? 0);
+    if ($campaignId <= 0) {
+        setFlash('danger', 'Invalid campaign.');
+        redirect(SITE_URL . '/campaign_staff/campaigns.php');
+    }
+
+    if (!$db->begin_transaction()) {
+        setFlash('danger', 'Unable to start campaign deletion. Please try again.');
+        redirect(SITE_URL . '/campaign_staff/campaigns.php');
+    }
+
+    try {
+        $campaignResult = $db->query("SELECT id FROM campaigns WHERE id=$campaignId FOR UPDATE");
+        if (!$campaignResult) {
+            throw new RuntimeException('Unable to verify campaign.');
+        }
+        $campaign = $campaignResult->fetch_assoc();
+        if (!$campaign) {
+            $db->rollback();
+            setFlash('danger', 'Campaign not found.');
+            redirect(SITE_URL . '/campaign_staff/campaigns.php');
+        }
+
+        $references = $db->query("
+            SELECT
+                (SELECT COUNT(*) FROM donations WHERE campaign_id=$campaignId) AS donations,
+                (SELECT COUNT(*) FROM fund_allocations WHERE campaign_id=$campaignId) AS allocations,
+                (SELECT COUNT(*) FROM disbursement_requests WHERE campaign_id=$campaignId) AS requests
+        ");
+        if (!$references) {
+            throw new RuntimeException('Unable to verify campaign records.');
+        }
+        $references = $references->fetch_assoc();
+
+        if ((int)$references['donations'] > 0
+            || (int)$references['allocations'] > 0
+            || (int)$references['requests'] > 0) {
+            $db->rollback();
+            setFlash('danger', 'This campaign has donation or fund records and cannot be deleted. Close it instead to preserve its financial history.');
+            redirect(SITE_URL . '/campaign_staff/campaigns.php');
+        }
+
+        if (!$db->query("DELETE FROM campaigns WHERE id=$campaignId") || !$db->commit()) {
+            throw new RuntimeException('Campaign deletion did not complete.');
+        }
+        setFlash('success', 'Campaign deleted successfully.');
+    } catch (mysqli_sql_exception | RuntimeException $e) {
+        $db->rollback();
+        error_log('Campaign deletion failed: ' . $e->getMessage());
+        setFlash('danger', 'Unable to delete this campaign because it has related records or a database error occurred.');
+    }
+
+    redirect(SITE_URL . '/campaign_staff/campaigns.php');
+}
+
 $filter = $_GET['status'] ?? '';
 $where  = $filter ? "WHERE c.status='".$db->real_escape_string($filter)."'" : '';
 
@@ -143,7 +214,7 @@ $status_styles = array(
             </div>
 
             <!-- Actions -->
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:auto;">
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:auto;">
                 <a href="<?= SITE_URL ?>/campaign_staff/edit_campaign.php?id=<?= $c['id'] ?>"
                    style="display:flex;align-items:center;justify-content:center;gap:5px;padding:8px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:.74rem;font-weight:600;color:#475569;text-decoration:none;transition:all .15s;"
                    onmouseover="this.style.background='#f8fafc';this.style.borderColor='#1447c0';this.style.color='#1447c0'"
@@ -160,6 +231,16 @@ $status_styles = array(
                    onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#faf5ff'">
                     <i class="bi bi-broadcast" style="font-size:.72rem;"></i>Updates
                 </a>
+                <form method="POST" style="margin:0;grid-column:1 / -1;" onsubmit="return confirm('Delete this campaign? Campaigns with donation or fund records cannot be deleted.');">
+                    <input type="hidden" name="action" value="delete">
+                    <input type="hidden" name="campaign_id" value="<?= (int)$c['id'] ?>">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                    <button type="submit"
+                            style="width:100%;display:flex;align-items:center;justify-content:center;gap:5px;padding:8px;background:#fff1f2;border:1.5px solid #fecaca;border-radius:8px;font-size:.74rem;font-weight:700;color:#dc2626;cursor:pointer;transition:all .15s;"
+                            onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fff1f2'">
+                        <i class="bi bi-trash-fill" style="font-size:.72rem;"></i>Delete
+                    </button>
+                </form>
             </div>
         </div>
     </div>
