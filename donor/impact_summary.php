@@ -7,6 +7,37 @@ requireRole('donor');
 $db  = getApplicationDB();
 $uid = $user['id'];
 
+$db->query("ALTER TABLE donor_profiles
+    ADD COLUMN IF NOT EXISTS public_profile_visible TINYINT(1) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS public_display_name VARCHAR(100) NULL");
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'recognition_settings') {
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        setFlash('danger', 'Invalid security token. Please try again.');
+        redirect(SITE_URL . '/donor/impact_summary.php');
+    }
+    $visible = isset($_POST['public_profile_visible']) ? 1 : 0;
+    $displayName = trim((string)($_POST['public_display_name'] ?? ''));
+    $displayName = mb_substr($displayName, 0, 100, 'UTF-8');
+    if ($displayName === '') $displayName = (string)$user['name'];
+    $stmt = $db->prepare("UPDATE donor_profiles SET public_profile_visible=?, public_display_name=? WHERE user_id=?");
+    $stmt->bind_param('isi', $visible, $displayName, $uid);
+    $stmt->execute();
+    $stmt->close();
+    setFlash('success', 'Your donor wall recognition settings were updated.');
+    redirect(SITE_URL . '/donor/impact_summary.php');
+}
+
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+$recognition = $db->query("SELECT public_profile_visible, public_display_name FROM donor_profiles WHERE user_id=" . (int)$uid)->fetch_assoc();
+
 // ── Overall donor stats ───────────────────────────
 $overall = $db->query("
     SELECT
@@ -104,6 +135,28 @@ $camps_supported  = (int)$overall['campaigns_supported'];
        onmouseover="this.style.background='#f8fafc';this.style.borderColor='#cbd5e1'" onmouseout="this.style.background='white';this.style.borderColor='#e2e8f0'">
         <i class="bi bi-receipt"></i> My Donations
     </a>
+</div>
+
+<!-- Public donor recognition settings -->
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3 py-3">
+        <div>
+            <div class="fw-bold small"><i class="bi bi-person-badge me-1 text-primary"></i>Public Donor Recognition</div>
+            <div class="text-muted" style="font-size:.72rem;">Choose whether your name appears on the public Donor Wall.</div>
+        </div>
+        <form method="POST" class="d-flex flex-wrap align-items-center gap-2">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'],ENT_QUOTES,'UTF-8') ?>">
+            <input type="hidden" name="action" value="recognition_settings">
+            <div class="form-check mb-0">
+                <input class="form-check-input" type="checkbox" id="publicProfileVisible" name="public_profile_visible" <?= !empty($recognition['public_profile_visible'])?'checked':'' ?>>
+                <label class="form-check-label small" for="publicProfileVisible">Show on Donor Wall</label>
+            </div>
+            <input class="form-control form-control-sm" name="public_display_name" maxlength="100"
+                   value="<?= htmlspecialchars((string)($recognition['public_display_name'] ?? $user['name']),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>"
+                   placeholder="Public display name" style="width:180px;">
+            <button class="btn btn-sm btn-outline-primary" type="submit">Save</button>
+        </form>
+    </div>
 </div>
 
 <?php if($total_donations === 0): ?>

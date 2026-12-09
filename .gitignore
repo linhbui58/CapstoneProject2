@@ -6,6 +6,7 @@ config/vnpay.php
 config/paypal.php
 config/payos.php
 config/mailer.php
+config/gemini.php
 config/config.php
 config.php
 
@@ -19,10 +20,12 @@ assets/images/campaigns/*.gif
 assets/uploads/evidence/*
 assets/uploads/updates/*
 assets/uploads/disbursement/*
+assets/uploads/audit_docs/*
 # Keep the .htaccess security files
 !assets/uploads/evidence/.htaccess
 !assets/uploads/updates/.htaccess
 !assets/uploads/disbursement/.htaccess
+!assets/uploads/audit_docs/.htaccess
 
 # XAMPP / system files
 *.log

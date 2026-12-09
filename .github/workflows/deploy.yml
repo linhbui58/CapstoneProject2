@@ -34,12 +34,16 @@ jobs:
           **/.git/**
           **/config/db.php
           **/config/vietqr.php
+          **/config/sepay.php
           **/config/vnpay.php
           **/config/paypal.php
+          **/config/payos.php
           **/config/mailer.php
+          **/config/gemini.php
           **/config/config.php
           **/config.php
           config/config.php
           config.php
           **/database/*.sql
+          **/database/migrations/*.sql
           README.md

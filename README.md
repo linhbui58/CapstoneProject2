@@ -79,9 +79,8 @@ C:\xampp\htdocs\CapstoneProject2
 ### Step 4: Configure the Database
 
 1. Open phpMyAdmin at `http://localhost/phpmyadmin`.
-2. Create the database using the database name and settings required by the project.
-3. Import the SQL setup script provided in the `database/` directory, if available.
-4. Configure the database connection in the appropriate file under `config/`.
+2. For a fresh installation, import `database/full_setup.sql` into the database it creates (`vcf_donation`). For an existing installation, select the database configured by `DB_NAME` in your local `config/db.php` before importing a dump or migration.
+3. Do not import `database/seed_data.sql` into a database containing data; it clears and repopulates several tables.
 
 Donation creation, status checks, and finance verification use the application's existing database connection from `config/db.php`. On InfinityFree, create `config/vietqr.php` on the server (next to `db.php`) with the following contents, replacing the example values with the fund account details. This file is excluded from Git and deployment uploads so it remains private and is not overwritten:
 
@@ -113,6 +112,36 @@ return [
 ```
 
 The private `config/payos.php` file is excluded from Git. Configure `SITE_URL` as the public HTTPS address. Do not configure a payOS webhook to point at InfinityFree free hosting; its callback cannot reach the application. The current integration does not need an inbound webhook. Keep the payOS API credentials private and rotate any credentials that have been exposed.
+
+### AI Campaign Generator
+
+The campaign generator uses Google's Gemini `generateContent` API from PHP; the API key is never sent to browser JavaScript. Set `GEMINI_API_KEY` in the environment inherited by Apache, then restart Apache. On Windows, a user environment variable can be created with:
+
+```powershell
+setx GEMINI_API_KEY "your_gemini_api_key"
+```
+
+The default model is `gemini-3.8-flash`; optionally set `GEMINI_MODEL` to another supported Gemini model. Campaign staff should not submit donor details or other sensitive personal information in campaign ideas. The idea text and generation instructions are sent to Google; no application database records are included.
+
+For FTP deployments, `config/gemini.php` is excluded. Configure `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in the hosting PHP environment, or create the private `config/gemini.php` directly on the server. Never commit the API key.
+
+Before using the feature, select the application's database in phpMyAdmin and import `database/migrations/20261208_campaign_ai_plans.sql`. The migration creates a separate table for AI campaign planning and review data; it does not modify existing campaign rows. Generated campaigns remain drafts until a manager approves them from **AI Campaign Reviews**.
+
+### Transaction Risk Screening
+
+The Verification Center shows a local, rules-based risk score; it does not send transaction or donor data to an AI provider and never approves or rejects a transaction automatically. A reused reference code adds 60 points, an amount mismatch adds 50, and another same-donor/same-amount donation within 24 hours adds 25. Scores are capped at 100; Low is below 25, Medium is 25–59, and High is 60 or above. These signals support finance review and are not proof of fraud.
+
+### AI Fund Use Auditor & OCR
+
+Finance staff and managers can upload JPG, PNG, WebP, GIF, or PDF evidence from the **AI Fund Auditor** page. Gemini OCR is optional and is only used when `GEMINI_API_KEY` is configured. Extracted fields are stored in `fund_audit_documents` for human review; OCR output never authorizes or rejects a document. The auditor cross-checks linked fund allocations and disbursement requests, highlights amount mismatches and over-budget documents, and identifies existing allocations or disbursements that lack supporting evidence.
+
+### Campaign & Transparency Copilot
+
+Managers and finance staff can use the **Campaign & Transparency Copilot** to ask natural-language questions about live database records. Gemini explains facts retrieved by fixed read-only queries; it never generates or executes SQL. General answers use aggregate campaign/fundraising data only, and donor identities are not sent to Gemini. Top-donor answers are permission-protected and generated directly from verified non-anonymous donations.
+
+### Donor Wall, Impact Map, and Impact Reports
+
+Existing installations should import `database/migrations/20261209_impact_recognition_map.sql` to add donor public-recognition controls and optional campaign location fields. The Donor Wall only shows donors who opt in and hides anonymous contributions. The Impact Map plots only campaigns with coordinates stored in the database; it never invents locations. The manager Campaign Impact Report combines verified donations, allocations, disbursements, and published activity updates and can be printed or saved as PDF from the browser.
 
 For existing installations, import `database/migrations/20261028_payos_payment_provider.sql` to add the provider marker used to distinguish new payOS donations from older SePay donations. New installations include this column in `database/full_setup.sql`. Old SePay IPN and bank-webhook endpoints remain for legacy records but are not used to start new bank-transfer donations.
 

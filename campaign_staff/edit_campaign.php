@@ -14,6 +14,17 @@ if (!$campaign) {
     redirect(SITE_URL . '/campaign_staff/campaigns.php');
 }
 
+$aiPlanCheck = $db->prepare('SELECT campaign_id FROM campaign_ai_plans WHERE campaign_id = ? LIMIT 1');
+if (!$aiPlanCheck || !$aiPlanCheck->bind_param('i', $id) || !$aiPlanCheck->execute()) {
+    throw new RuntimeException('Unable to check whether this campaign has an AI plan.');
+}
+$aiPlanCheck->store_result();
+$hasAiPlan = $aiPlanCheck->num_rows > 0;
+$aiPlanCheck->close();
+if ($hasAiPlan) {
+    redirect(SITE_URL . '/campaign_staff/ai_campaign_generator.php?campaign_id=' . $id);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $title       = sanitize($_POST['title'] ?? '');
     $description = sanitize($_POST['description'] ?? '');

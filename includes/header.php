@@ -18,6 +18,8 @@ if ($role === 'donor') {
         'donate'       =>['label'=>'Make a Donation', 'icon'=>'bi-heart-fill',       'url'=>SITE_URL.'/donor/donate.php'],
         'my_donations' =>['label'=>'My Donations',    'icon'=>'bi-receipt',          'url'=>SITE_URL.'/donor/my_donations.php'],
         'impact'       =>['label'=>'My Impact',       'icon'=>'bi-award-fill',        'url'=>SITE_URL.'/donor/impact_summary.php'],
+        'donor_wall'   =>['label'=>'Donor Wall',      'icon'=>'bi-trophy-fill',       'url'=>SITE_URL.'/donor/donor_wall.php'],
+        'impact_map'   =>['label'=>'Impact Map',      'icon'=>'bi-geo-alt-fill',      'url'=>SITE_URL.'/donor/impact_map.php'],
         'notifications'=>['label'=>'Notifications',   'icon'=>'bi-bell-fill',        'url'=>SITE_URL.'/donor/notifications.php'],
     ];
 } elseif ($role === 'finance_staff') {
@@ -26,6 +28,8 @@ if ($role === 'donor') {
         'transactions' =>['label'=>'All Transactions',     'icon'=>'bi-list-check',      'url'=>SITE_URL.'/finance_staff/transactions.php'],
         'verify'       =>['label'=>'Pending Verification', 'icon'=>'bi-shield-check',    'url'=>SITE_URL.'/finance_staff/pending.php'],
         'history'      =>['label'=>'Verification History', 'icon'=>'bi-clock-history',   'url'=>SITE_URL.'/finance_staff/history.php'],
+        'fund_auditor' =>['label'=>'AI Fund Auditor',      'icon'=>'bi-file-earmark-check','url'=>SITE_URL.'/finance_staff/fund_auditor.php'],
+        'copilot'      =>['label'=>'Campaign & Transparency Copilot','icon'=>'bi-chat-square-dots','url'=>SITE_URL.'/finance_staff/campaign_copilot.php'],
         'notifications'=>['label'=>'Notifications',        'icon'=>'bi-bell-fill',       'url'=>SITE_URL.'/finance_staff/notifications.php'],
     ];
 } elseif ($role === 'campaign_staff') {
@@ -33,6 +37,7 @@ if ($role === 'donor') {
         'dashboard'      =>['label'=>'Dashboard',      'icon'=>'bi-grid-fill',       'url'=>SITE_URL.'/campaign_staff/dashboard.php'],
         'campaigns'      =>['label'=>'Campaigns',           'icon'=>'bi-megaphone-fill',  'url'=>SITE_URL.'/campaign_staff/campaigns.php'],
         'create_campaign'=>['label'=>'New Campaign',        'icon'=>'bi-plus-circle-fill','url'=>SITE_URL.'/campaign_staff/create_campaign.php'],
+        'ai_campaign_generator'=>['label'=>'AI Campaign Generator','icon'=>'bi-stars','url'=>SITE_URL.'/campaign_staff/ai_campaign_generator.php'],
         'link_donations' =>['label'=>'Link Donations',      'icon'=>'bi-link-45deg',      'url'=>SITE_URL.'/campaign_staff/link_donations.php'],
         'fund_allocation'=>['label'=>'Fund Allocation',     'icon'=>'bi-pie-chart-fill',  'url'=>SITE_URL.'/campaign_staff/fund_allocation.php'],
         'disbursement_requests'=>['label'=>'Disbursement',  'icon'=>'bi-send-fill',       'url'=>SITE_URL.'/campaign_staff/disbursement_requests.php'],
@@ -43,9 +48,15 @@ if ($role === 'donor') {
     $navItems = [
         'dashboard'    =>['label'=>'Dashboard',      'icon'=>'bi-grid-fill',           'url'=>SITE_URL.'/manager/dashboard.php'],
         'campaigns'    =>['label'=>'All Campaigns',  'icon'=>'bi-megaphone-fill',      'url'=>SITE_URL.'/manager/campaigns.php'],
+        'campaign_reviews'=>['label'=>'AI Campaign Reviews','icon'=>'bi-clipboard-check','url'=>SITE_URL.'/manager/campaign_reviews.php'],
         'donations'    =>['label'=>'All Donations',  'icon'=>'bi-cash-stack',          'url'=>SITE_URL.'/manager/donations.php'],
+        'flagged_transactions'=>['label'=>'Flagged Txns','icon'=>'bi-shield-exclamation','url'=>SITE_URL.'/manager/flagged_transactions.php'],
         'disbursement' =>['label'=>'Disbursements',  'icon'=>'bi-send-fill',           'url'=>SITE_URL.'/manager/disbursement_requests.php'],
+        'fund_auditor' =>['label'=>'AI Fund Auditor','icon'=>'bi-file-earmark-check',   'url'=>SITE_URL.'/manager/fund_auditor.php'],
+        'copilot'      =>['label'=>'Campaign & Transparency Copilot','icon'=>'bi-chat-square-dots','url'=>SITE_URL.'/manager/campaign_copilot.php'],
+        'impact_map'   =>['label'=>'Impact Map','icon'=>'bi-geo-alt-fill','url'=>SITE_URL.'/manager/impact_map.php'],
         'reports'      =>['label'=>'Reports',         'icon'=>'bi-bar-chart-line-fill', 'url'=>SITE_URL.'/manager/reports.php'],
+        'impact_reports'=>['label'=>'Impact Reports','icon'=>'bi-file-earmark-richtext','url'=>SITE_URL.'/manager/campaign_impact_report.php'],
         'segmentation' =>['label'=>'Donor Segments',  'icon'=>'bi-diagram-3-fill',      'url'=>SITE_URL.'/manager/donor_segmentation.php'],
         'prediction'   =>['label'=>'Predictions',     'icon'=>'bi-graph-up-arrow',      'url'=>SITE_URL.'/manager/campaign_prediction.php'],
         'users'        =>['label'=>'Users',            'icon'=>'bi-people-fill',         'url'=>SITE_URL.'/manager/users.php'],
@@ -55,11 +66,15 @@ if ($role === 'donor') {
 
 $activePage = $activePage ?? 'dashboard';
 
-// Pending verification count for finance staff
+// Pending verification count for finance staff / flagged pending count for manager
 $pending_count = 0;
+$flagged_pending_count = 0;
 if ($role === 'finance_staff') {
     $pr = $db->query("SELECT COUNT(*) as c FROM transactions WHERE verification_status='pending_verification'");
     if ($pr) $pending_count = (int)$pr->fetch_assoc()['c'];
+} elseif ($role === 'manager') {
+    require_once dirname(__DIR__) . '/includes/transaction_risk.php';
+    $flagged_pending_count = countPendingFlaggedTransactions($db);
 }
 
 $roleLabel = getRoleLabel($role);
@@ -103,6 +118,9 @@ $rc = $roleColors[$role] ?? ['bg'=>'#f1f5f9','text'=>'#475569'];
             <?php endif; ?>
             <?php if ($key === 'verify' && $pending_count > 0): ?>
                 <span class="badge ms-auto" style="background:#f59e0b;color:#0f172a;font-size:.6rem;"><?= $pending_count ?></span>
+            <?php endif; ?>
+            <?php if ($key === 'flagged_transactions' && $flagged_pending_count > 0): ?>
+                <span class="badge bg-danger ms-auto" style="font-size:.6rem;"><?= $flagged_pending_count ?></span>
             <?php endif; ?>
         </a>
         <?php endforeach; ?>

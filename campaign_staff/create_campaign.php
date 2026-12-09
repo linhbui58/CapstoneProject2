@@ -86,11 +86,15 @@ $suggestions = array(
         </h1>
         <p style="color:#64748b;font-size:.79rem;margin:0;">Fill in the details to launch a new fundraising campaign</p>
     </div>
-    <a href="<?= SITE_URL ?>/campaign_staff/campaigns.php"
-       style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border:1.5px solid #e2e8f0;border-radius:9px;color:#64748b;font-size:.8rem;font-weight:600;background:white;text-decoration:none;transition:all .15s;flex-shrink:0;"
-       onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='white'">
-        <i class="bi bi-arrow-left"></i>Back
-    </a>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="<?= SITE_URL ?>/campaign_staff/ai_campaign_generator.php"
+           class="btn btn-outline-primary btn-sm"><i class="bi bi-stars me-1"></i>Generate with AI</a>
+        <a href="<?= SITE_URL ?>/campaign_staff/campaigns.php"
+           style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border:1.5px solid #e2e8f0;border-radius:9px;color:#64748b;font-size:.8rem;font-weight:600;background:white;text-decoration:none;transition:all .15s;flex-shrink:0;"
+           onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='white'">
+            <i class="bi bi-arrow-left"></i>Back
+        </a>
+    </div>
 </div>
 
 <?php if(!empty($errors)): ?>

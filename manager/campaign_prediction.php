@@ -1,10 +1,18 @@
 <?php
-$pageTitle  = 'Campaign Predictions';
+$pageTitle  = 'AI Fundraising Assistant';
 $activePage = 'prediction';
 require_once dirname(__DIR__) . '/includes/header.php';
+require_once dirname(__DIR__) . '/includes/fundraising_assistant.php';
 requireRole('manager');
 
 $db = getApplicationDB();
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$geminiConfigured = getGeminiConfig(false)['configured'];
+$aiStrategyCampId = 0;
+$aiStrategyText = '';
+$aiStrategyError = '';
 
 // ── Fetch campaigns ──────────────────────────────────
 $campaigns = $db->query("
@@ -31,161 +39,57 @@ $campaigns = $db->query("
     ORDER BY raised_amount DESC, c.title ASC
 ");
 
-// ── Weighted Moving Average prediction ───────────────
-// Uses two windows: 7-day (weight 0.6) and 30-day (weight 0.4).
-// Falls back to full-history straight-line when data is sparse (<7 days).
-// Also computes a ±confidence interval based on day-to-day variance.
-function predictCampaign($c, $db = null) {
-    $days_elapsed = max(1, (int)$c['days_elapsed']);
-    $days_left    = max(0, (int)$c['days_left']);
-    $raised       = (float)$c['raised_amount'];
-    $target       = (float)$c['target_amount'];
-    $camp_id      = (int)$c['id'];
-
-    // ── Default: straight-line daily rate (fallback) ──
-    $daily_rate_full = $raised / $days_elapsed;
-
-    // ── Fetch recent daily totals for WMA ────────────
-    $rate_7d = null;
-    $rate_30d = null;
-    $daily_variance = 0;
-
-    if ($db) {
-        // 7-day window
-        $r7 = $db->query("
-            SELECT COALESCE(SUM(amount),0) / GREATEST(DATEDIFF(NOW(), DATE_SUB(CURDATE(),INTERVAL 7 DAY)), 1) as rate
-            FROM donations
-            WHERE campaign_id=$camp_id AND status='verified'
-              AND created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
-        ");
-        if ($r7) $rate_7d = (float)$r7->fetch_assoc()['rate'];
-
-        // 30-day window
-        $r30 = $db->query("
-            SELECT COALESCE(SUM(amount),0) / GREATEST(DATEDIFF(NOW(), DATE_SUB(CURDATE(),INTERVAL 30 DAY)), 1) as rate
-            FROM donations
-            WHERE campaign_id=$camp_id AND status='verified'
-              AND created_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
-        ");
-        if ($r30) $rate_30d = (float)$r30->fetch_assoc()['rate'];
-
-        // Day-to-day variance for confidence interval (last 14 days)
-        $daily_rows = $db->query("
-            SELECT COALESCE(SUM(amount),0) as day_total
-            FROM donations
-            WHERE campaign_id=$camp_id AND status='verified'
-              AND created_at >= DATE_SUB(CURDATE(), INTERVAL 14 DAY)
-            GROUP BY DATE(created_at)
-        ");
-        $day_totals = [];
-        if ($daily_rows) while ($dr = $daily_rows->fetch_assoc()) $day_totals[] = (float)$dr['day_total'];
-        if (count($day_totals) >= 2) {
-            $mean = array_sum($day_totals) / count($day_totals);
-            $variance = array_sum(array_map(fn($x) => pow($x - $mean, 2), $day_totals)) / count($day_totals);
-            $daily_variance = sqrt($variance);
-        }
-    }
-
-    // ── Compute weighted daily rate ───────────────────
-    // If we have both windows: WMA = 0.6 × rate_7d + 0.4 × rate_30d
-    // If only 30d:  use 30d rate
-    // If neither:   use full-history rate
-    $method = 'straight_line';
-    if ($rate_7d !== null && $rate_30d !== null && ($rate_7d > 0 || $rate_30d > 0)) {
-        $daily_rate = 0.6 * $rate_7d + 0.4 * $rate_30d;
-        $method = 'weighted_7d_30d';
-    } elseif ($rate_30d !== null && $rate_30d > 0) {
-        $daily_rate = $rate_30d;
-        $method = 'straight_30d';
-    } else {
-        $daily_rate = $daily_rate_full;
-        $method = 'straight_line';
-    }
-
-    // ── Projected total ───────────────────────────────
-    $projected    = $raised + ($daily_rate * $days_left);
-    $proj_pct     = $target > 0 ? min(200, ($projected / $target) * 100) : 0;
-
-    // ── Confidence interval (±1 std-dev × sqrt(days_left)) ──
-    $conf_range   = $daily_variance > 0 ? $daily_variance * sqrt(max(1, $days_left)) : 0;
-    $proj_low     = max(0, $projected - $conf_range);
-    $proj_high    = $projected + $conf_range;
-    $proj_low_pct  = $target > 0 ? min(200, ($proj_low  / $target) * 100) : 0;
-    $proj_high_pct = $target > 0 ? min(200, ($proj_high / $target) * 100) : 0;
-
-    // ── Days to target at current WMA rate ────────────
-    $days_to_target = ($daily_rate > 0 && $raised < $target)
-        ? ceil(($target - $raised) / $daily_rate) : 0;
-
-    // ── Status ────────────────────────────────────────
-    if ($raised >= $target)        $status = 'goal_reached';
-    elseif ($proj_pct >= 90)       $status = 'on_track';
-    elseif ($proj_pct >= 60)       $status = 'needs_attention';
-    else                           $status = 'at_risk';
-
-    return [
-        'daily_rate'      => $daily_rate,
-        'daily_rate_full' => $daily_rate_full,
-        'rate_7d'         => $rate_7d,
-        'rate_30d'        => $rate_30d,
-        'projected'       => $projected,
-        'proj_pct'        => round($proj_pct, 1),
-        'proj_low'        => $proj_low,
-        'proj_high'       => $proj_high,
-        'proj_low_pct'    => round($proj_low_pct, 1),
-        'proj_high_pct'   => round($proj_high_pct, 1),
-        'conf_range'      => $conf_range,
-        'days_to_target'  => $days_to_target,
-        'method'          => $method,
-        'status'          => $status,
-    ];
-}
-
-// Status colors
 $status_cfg = [
-    'goal_reached'    => [
-        'label' => 'Goal Reached',
-        'bg'    => '#dcfce7',
-        'color' => '#15803d',
-        'border'=> '#bbf7d0',
-        'icon'  => 'bi-trophy',
-    ],
-    'on_track'        => [
-        'label' => 'On Track',
-        'bg'    => '#dbeafe',
-        'color' => '#1447c0',
-        'border'=> '#bfdbfe',
-        'icon'  => 'bi-graph-up-arrow',
-    ],
-    'needs_attention' => [
-        'label' => 'Needs Attention',
-        'bg'    => '#fef9c3',
-        'color' => '#d97706',
-        'border'=> '#fde68a',
-        'icon'  => 'bi-exclamation-circle',
-    ],
-    'at_risk'         => [
-        'label' => 'At Risk',
-        'bg'    => '#fee2e2',
-        'color' => '#dc2626',
-        'border'=> '#fecaca',
-        'icon'  => 'bi-flag',
-    ],
+    'goal_reached'    => ['label' => 'Goal Reached',    'bg' => '#dcfce7', 'color' => '#15803d', 'border' => '#bbf7d0', 'icon' => 'bi-trophy'],
+    'on_track'        => ['label' => 'On Track',        'bg' => '#dbeafe', 'color' => '#1447c0', 'border' => '#bfdbfe', 'icon' => 'bi-graph-up-arrow'],
+    'needs_attention' => ['label' => 'Needs Attention', 'bg' => '#fef9c3', 'color' => '#d97706', 'border' => '#fde68a', 'icon' => 'bi-exclamation-circle'],
+    'at_risk'         => ['label' => 'At Risk',         'bg' => '#fee2e2', 'color' => '#dc2626', 'border' => '#fecaca', 'icon' => 'bi-flag'],
 ];
 
-// ── Build predictions ────────────────────────────────
+// ── Build predictions & pattern analysis ─────────────
 $summary = ['goal_reached'=>0,'on_track'=>0,'needs_attention'=>0,'at_risk'=>0];
 $all_predictions = [];
-if($campaigns && $campaigns->num_rows > 0) {
+$anomalyAlerts = [];
+$poorProgressCount = 0;
+$campaignMap = [];
+
+if ($campaigns && $campaigns->num_rows > 0) {
     $campaigns->data_seek(0);
-    while($c = $campaigns->fetch_assoc()) {
-        $pred = predictCampaign($c, $db);
+    while ($c = $campaigns->fetch_assoc()) {
+        $pred = analyzeCampaignPerformance($c, $db);
         $summary[$pred['status']]++;
         $all_predictions[$c['id']] = $pred;
+        $campaignMap[(int) $c['id']] = $c;
+        if ($pred['is_poor_progress']) {
+            $poorProgressCount++;
+        }
+        foreach ($pred['anomalies'] as $anom) {
+            $anomalyAlerts[] = [
+                'campaign_id'    => (int) $c['id'],
+                'campaign_title' => $c['title'],
+                'label'          => $anom['label'],
+                'detail'         => $anom['detail'],
+            ];
+        }
     }
     $campaigns->data_seek(0);
 }
 $total_campaigns_analyzed = array_sum($summary);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai_strategy') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    $reqCampId = (int) ($_POST['campaign_id'] ?? 0);
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        $aiStrategyError = 'Invalid security token. Refresh the page and try again.';
+    } elseif ($reqCampId > 0 && isset($campaignMap[$reqCampId], $all_predictions[$reqCampId])) {
+        $aiStrategyCampId = $reqCampId;
+        try {
+            $aiStrategyText = generateCampaignStrategyWithGemini($campaignMap[$reqCampId], $all_predictions[$reqCampId]);
+        } catch (Throwable $e) {
+            $aiStrategyError = $e->getMessage();
+        }
+    }
+}
 ?>
 
 <style>
@@ -276,14 +180,53 @@ $total_campaigns_analyzed = array_sum($summary);
 
 <section class="prediction-heading">
     <div class="prediction-heading-copy">
-        <div class="prediction-eyebrow"><i class="bi bi-stars"></i> FUNDRAISING OVERVIEW</div>
-        <h1>Campaign forecast</h1>
-        <p>Estimated campaign progress at the scheduled end date · <span class="prediction-count"><?= $total_campaigns_analyzed ?> campaigns analysed</span></p>
+        <div class="prediction-eyebrow"><i class="bi bi-stars"></i> AI FUNDRAISING ASSISTANT</div>
+        <h1>Campaign performance &amp; forecast</h1>
+        <p>Historical attainment vs. statistical &amp; AI projections · <span class="prediction-count"><?= $total_campaigns_analyzed ?> campaigns analysed</span></p>
     </div>
     <a href="<?= SITE_URL ?>/manager/reports.php" class="prediction-heading-action btn btn-outline-secondary btn-sm">
         <i class="bi bi-bar-chart-line me-1"></i>Fundraising report
     </a>
 </section>
+
+<div class="alert alert-info py-2 small mb-3">
+    <strong>Data Transparency:</strong> Columns labeled <em>Actual / Historical</em> reflect verified database records. Columns labeled <em>Estimated / AI</em> are statistical projections or advisory recommendations and not guaranteed outcomes.
+</div>
+
+<?php if ($aiStrategyError !== ''): ?>
+    <div class="alert alert-danger py-2 small"><?= htmlspecialchars($aiStrategyError, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
+<?php endif; ?>
+<?php if ($aiStrategyText !== '' && isset($campaignMap[$aiStrategyCampId])): ?>
+    <div class="card border-0 shadow-sm mb-3" style="border-left:4px solid #7c3aed !important;">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong class="text-primary"><i class="bi bi-stars me-1"></i>AI Strategy Brief: <?= htmlspecialchars($campaignMap[$aiStrategyCampId]['title'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></strong>
+                <span class="badge bg-primary-subtle text-primary">AI-Generated Recommendation</span>
+            </div>
+            <div class="small text-secondary"><?= nl2br(htmlspecialchars($aiStrategyText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?></div>
+        </div>
+    </div>
+<?php endif; ?>
+
+<?php if ($anomalyAlerts !== [] || $poorProgressCount > 0): ?>
+<div class="card border-0 shadow-sm mb-3" style="border-left:4px solid #d97706 !important;">
+    <div class="card-body py-3">
+        <div class="fw-bold small text-warning-emphasis mb-2">
+            <i class="bi bi-exclamation-triangle-fill me-1"></i>
+            Pattern &amp; Progress Alerts (<?= $poorProgressCount ?> campaign(s) behind pace · <?= count($anomalyAlerts) ?> unusual pattern(s))
+        </div>
+        <?php if ($anomalyAlerts !== []): ?>
+            <ul class="mb-0 ps-3 small text-secondary">
+                <?php foreach ($anomalyAlerts as $al): ?>
+                    <li><strong><?= htmlspecialchars($al['campaign_title'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></strong> — <span class="badge bg-warning-subtle text-warning-emphasis"><?= htmlspecialchars($al['label'], ENT_QUOTES, 'UTF-8') ?></span> <?= htmlspecialchars($al['detail'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></li>
+                <?php endforeach; ?>
+            </ul>
+        <?php else: ?>
+            <div class="small text-muted">Review campaigns marked <em>Needs Attention</em> or <em>At Risk</em> below for recommended actions.</div>
+        <?php endif; ?>
+    </div>
+</div>
+<?php endif; ?>
 
 <section class="prediction-summary" aria-label="Campaign forecast summary">
     <?php foreach ($status_cfg as $key => $cfg): ?>
@@ -310,12 +253,13 @@ $total_campaigns_analyzed = array_sum($summary);
             <thead>
                 <tr>
                     <th>Campaign</th>
-                    <th>Status</th>
-                    <th>Current progress</th>
-                    <th>Forecast at end date</th>
-                    <th>Daily average</th>
-                    <th>Days left</th>
-                    <th>Details</th>
+                    <th>Outlook (Est.)</th>
+                    <th>Actual Progress (Historical)</th>
+                    <th>Forecast at End (Est.)</th>
+                    <th>Target Probability (Est.)</th>
+                    <th>Daily Pace (Est.)</th>
+                    <th>Days Left</th>
+                    <th>Details &amp; Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -362,6 +306,14 @@ $total_campaigns_analyzed = array_sum($summary);
                             <div class="prediction-progress-track mt-2" aria-label="<?= number_format((float)$pred['proj_pct'], 1) ?> percent projected">
                                 <div class="prediction-progress-fill" style="width:<?= $pct_projected_bar ?>%;background:<?= $cfg['color'] ?>;"></div>
                             </div>
+                        </td>
+                        <td data-label="Target probability (est.)">
+                            <?php
+                            $prob = (int) $pred['probability'];
+                            $probColor = $prob >= 75 ? '#15803d' : ($prob >= 45 ? '#d97706' : '#dc2626');
+                            ?>
+                            <div style="font-weight:800;color:<?= $probColor ?>;"><?= $prob ?>%</div>
+                            <small style="color:#94a3b8;font-size:.64rem;">AI/Stat Est.</small>
                         </td>
                         <td data-label="Daily average">
                             <?= formatCurrency((float)$pred['daily_rate']) ?>
@@ -429,6 +381,7 @@ $total_campaigns_analyzed = array_sum($summary);
                                         </div>
                                     </div>
                                     <div class="prediction-detail-insight">
+                                        <strong>Estimated Outlook:</strong>
                                         <?php if ($pred['status'] === 'goal_reached'): ?>
                                             Verified donations have reached the campaign target.
                                         <?php elseif ($pred['status'] === 'on_track'): ?>
@@ -439,13 +392,33 @@ $total_campaigns_analyzed = array_sum($summary);
                                             At the observed average daily rate, projected fundraising reaches less than 60% of the target. Review campaign activity and remaining time.
                                         <?php endif; ?>
                                     </div>
+                                    <div class="mt-3">
+                                        <div class="small fw-bold text-dark mb-1"><i class="bi bi-lightbulb me-1 text-warning"></i>Actionable Recommendations</div>
+                                        <ul class="small text-secondary mb-2 ps-3">
+                                            <?php foreach ($pred['recommendations'] as $rec): ?>
+                                                <li><?= htmlspecialchars($rec, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></li>
+                                            <?php endforeach; ?>
+                                        </ul>
+                                        <?php if ($geminiConfigured): ?>
+                                            <form method="POST" class="d-inline">
+                                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                                                <input type="hidden" name="action" value="ai_strategy">
+                                                <input type="hidden" name="campaign_id" value="<?= (int) $c['id'] ?>">
+                                                <button type="submit" class="btn btn-sm btn-outline-primary">
+                                                    <i class="bi bi-stars me-1"></i>Generate AI Strategy Brief
+                                                </button>
+                                            </form>
+                                        <?php else: ?>
+                                            <span class="small text-muted">Configure <code>GEMINI_API_KEY</code> to enable on-demand AI strategy briefs.</span>
+                                        <?php endif; ?>
+                                    </div>
                                 </div>
                             </details>
                         </td>
                     </tr>
                     <?php endwhile; ?>
                 <?php else: ?>
-                    <tr><td colspan="7" class="prediction-empty">No active or draft campaigns are available for forecasting.</td></tr>
+                    <tr><td colspan="8" class="prediction-empty">No active or draft campaigns are available for forecasting.</td></tr>
                 <?php endif; ?>
             </tbody>
         </table>
