@@ -32,8 +32,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action           = $_POST['action'] ?? '';
     $rejection_input  = $_POST['rejection_reason'] ?? '';
     $rejection_reason = is_string($rejection_input) ? trim($rejection_input) : '';
+    $checklist = is_array($_POST['checklist'] ?? null) ? $_POST['checklist'] : [];
 
-    $result = processTransactionVerification($db, $txn, $uid, $action, $rejection_reason);
+    $result = processTransactionVerification($db, $txn, $uid, $action, $rejection_reason, '', $checklist);
     setFlash($result['flash_type'], $result['message']);
     redirect(SITE_URL . ($result['success'] ? '/finance_staff/pending.php' : '/finance_staff/verify.php?id=' . $id));
 }
@@ -289,7 +290,9 @@ $criteria = [
             <p style="font-size:.74rem;color:#64748b;margin-bottom:12px;">Check all criteria before making a decision:</p>
             <?php foreach ($criteria as $key => $label): ?>
             <label style="display:flex;align-items:flex-start;gap:9px;cursor:pointer;padding:8px 11px;border-radius:8px;margin-bottom:5px;border:1.5px solid #f1f5f9;background:white;">
-                <input type="checkbox" class="criteria-check" onchange="updateCriteria()"
+                <input type="checkbox" class="criteria-check" form="verificationForm"
+                       name="checklist[<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>]" value="1"
+                       onchange="updateCriteria()"
                        style="width:15px;height:15px;border-radius:3px;margin-top:2px;cursor:pointer;flex-shrink:0;accent-color:#1447c0;">
                 <span style="font-size:.76rem;color:#374151;line-height:1.45;font-weight:500;"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></span>
             </label>

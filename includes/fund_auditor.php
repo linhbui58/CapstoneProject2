@@ -288,13 +288,12 @@ function getMissingEvidenceRecords(mysqli $db, bool $auditTableExists): array
     $missingAllocations = [];
     $allocExtra = $auditTableExists
         ? "AND NOT EXISTS (SELECT 1 FROM fund_audit_documents fad WHERE fad.fund_allocation_id = fa.id AND fad.verification_status = 'confirmed')"
-        : '';
+        : 'AND 1 = 1';
     $allocRes = $db->query("
         SELECT fa.id, fa.campaign_id, fa.amount, fa.purpose, fa.allocation_date, fa.status, c.title AS campaign_title
         FROM fund_allocations fa
         JOIN campaigns c ON c.id = fa.campaign_id
         WHERE fa.status IN ('disbursed', 'completed')
-          AND (fa.evidence_url IS NULL OR TRIM(fa.evidence_url) = '')
           $allocExtra
         ORDER BY fa.allocation_date DESC
     ");
@@ -307,13 +306,12 @@ function getMissingEvidenceRecords(mysqli $db, bool $auditTableExists): array
     $missingDisbursements = [];
     $disbExtra = $auditTableExists
         ? "AND NOT EXISTS (SELECT 1 FROM fund_audit_documents fad WHERE fad.disbursement_request_id = dr.id AND fad.verification_status = 'confirmed')"
-        : '';
+        : 'AND 1 = 1';
     $disbRes = $db->query("
         SELECT dr.id, dr.campaign_id, dr.amount, dr.title, dr.beneficiary, dr.status, dr.created_at, c.title AS campaign_title
         FROM disbursement_requests dr
         JOIN campaigns c ON c.id = dr.campaign_id
         WHERE dr.status IN ('approved', 'disbursed')
-          AND (dr.evidence_url IS NULL OR TRIM(dr.evidence_url) = '')
           $disbExtra
         ORDER BY dr.created_at DESC
     ");

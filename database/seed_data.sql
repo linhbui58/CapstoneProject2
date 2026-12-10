@@ -1,24 +1,29 @@
 -- =====================================================
--- VCF Seed Data — Realistic Sample Data
--- Run AFTER setup.php or vcf_database.sql
+-- VCF Seed Data — Optional demo records for an empty database only.
 -- =====================================================
 USE vcf_donation;
 SET NAMES utf8mb4;
 
--- Clear ALL existing data
-SET FOREIGN_KEY_CHECKS = 0;
-TRUNCATE TABLE verification_history;
-TRUNCATE TABLE fund_allocations;
-TRUNCATE TABLE transactions;
-TRUNCATE TABLE donations;
-TRUNCATE TABLE notifications;
-TRUNCATE TABLE campaigns;
-TRUNCATE TABLE donor_profiles;
-TRUNCATE TABLE users;
-SET FOREIGN_KEY_CHECKS = 1;
+DELIMITER $$
+DROP PROCEDURE IF EXISTS assert_vcf_demo_database_empty$$
+CREATE PROCEDURE assert_vcf_demo_database_empty()
+BEGIN
+    IF EXISTS (SELECT 1 FROM users LIMIT 1)
+       OR EXISTS (SELECT 1 FROM campaigns LIMIT 1)
+       OR EXISTS (SELECT 1 FROM donations LIMIT 1)
+       OR EXISTS (SELECT 1 FROM transactions LIMIT 1)
+       OR EXISTS (SELECT 1 FROM fund_allocations LIMIT 1)
+       OR EXISTS (SELECT 1 FROM disbursement_requests LIMIT 1) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Demo seed stopped: existing application or financial records were found.';
+    END IF;
+END$$
+CALL assert_vcf_demo_database_empty()$$
+DROP PROCEDURE assert_vcf_demo_database_empty$$
+DELIMITER ;
 
 -- =====================================================
--- USERS — password = 'password' for all
+-- USERS — password = 'password' for all demo accounts
 -- =====================================================
 
 INSERT INTO users (id, name, email, password, role, phone, is_active) VALUES
@@ -247,3 +252,6 @@ SELECT COUNT(*) as Total_Users FROM users;
 SELECT COUNT(*) as Total_Campaigns FROM campaigns;
 SELECT COUNT(*) as Total_Donations FROM donations;
 SELECT COUNT(*) as Pending_Verification FROM transactions WHERE verification_status='pending_verification';
+SELECT id, title, end_date, status
+FROM campaigns
+WHERE status = 'active' AND end_date < CURRENT_DATE;

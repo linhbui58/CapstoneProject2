@@ -15,6 +15,9 @@ $donations = null;
 $donorCount = 0;
 $allocations = [];
 $disbursements = [];
+$auditEvidenceBySource = [];
+$auditTableResult = $db->query("SHOW TABLES LIKE 'fund_audit_documents'");
+$auditTableExists = $auditTableResult instanceof mysqli_result && $auditTableResult->num_rows > 0;
 $updates = [];
 $verifiedRaised = 0.0;
 $allocated = 0.0;
@@ -41,20 +44,48 @@ if ($campaign) {
     $verifiedRaised = (float)($verified['raised'] ?? 0);
     $donorCount = (int)($verified['donors'] ?? 0);
 
-    $stmt = $db->prepare("SELECT purpose,description,amount,status,allocation_date,evidence_url FROM fund_allocations WHERE campaign_id=? ORDER BY allocation_date DESC");
+    $stmt = $db->prepare("SELECT id,purpose,description,amount,status,allocation_date,evidence_url FROM fund_allocations WHERE campaign_id=? ORDER BY allocation_date DESC");
     $stmt->bind_param('i',$campaignId);
     $stmt->execute();
     $allocations = stmtFetchAllAssoc($stmt);
     $stmt->close();
     foreach ($allocations as $allocation) $allocated += (float)$allocation['amount'];
 
-    $stmt = $db->prepare("SELECT title,beneficiary,amount,status,evidence_url,reviewed_at,disbursed_at FROM disbursement_requests WHERE campaign_id=? ORDER BY created_at DESC");
+    $stmt = $db->prepare("SELECT id,title,beneficiary,amount,status,evidence_url,reviewed_at,disbursed_at FROM disbursement_requests WHERE campaign_id=? ORDER BY created_at DESC");
     $stmt->bind_param('i',$campaignId);
     $stmt->execute();
     $disbursements = stmtFetchAllAssoc($stmt);
     $stmt->close();
     foreach ($disbursements as $disbursement) {
         if ($disbursement['status']==='disbursed') $disbursed += (float)$disbursement['amount'];
+    }
+
+    if ($auditTableExists) {
+        $stmt = $db->prepare("
+            SELECT fund_allocation_id, disbursement_request_id,
+                   SUM(verification_status = 'confirmed') AS confirmed_count,
+                   SUM(verification_status = 'pending_review') AS pending_count,
+                   SUM(verification_status IN ('flagged', 'rejected')) AS not_confirmed_count
+            FROM fund_audit_documents
+            WHERE campaign_id = ?
+            GROUP BY fund_allocation_id, disbursement_request_id
+        ");
+        $stmt->bind_param('i', $campaignId);
+        $stmt->execute();
+        foreach (stmtFetchAllAssoc($stmt) as $evidence) {
+            $counts = [
+                'confirmed' => (int) $evidence['confirmed_count'],
+                'pending' => (int) $evidence['pending_count'],
+                'not_confirmed' => (int) $evidence['not_confirmed_count'],
+            ];
+            if ($evidence['fund_allocation_id'] !== null) {
+                $auditEvidenceBySource['allocation:' . (int) $evidence['fund_allocation_id']] = $counts;
+            }
+            if ($evidence['disbursement_request_id'] !== null) {
+                $auditEvidenceBySource['disbursement:' . (int) $evidence['disbursement_request_id']] = $counts;
+            }
+        }
+        $stmt->close();
     }
 
     $stmt = $db->prepare("SELECT title,content,created_at,is_published FROM campaign_updates WHERE campaign_id=? AND is_published=1 ORDER BY created_at DESC");
@@ -165,8 +196,22 @@ if ($campaign) {
             <div class="fw-bold small mb-2">Fund Allocations (<?= count($allocations) ?>)</div>
             <?php if(!$allocations): ?><div class="text-muted small">No fund allocation records.</div><?php else: ?>
             <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Purpose</th><th>Status</th><th>Evidence</th><th class="text-end">Amount</th></tr></thead><tbody>
-            <?php foreach($allocations as $allocation): ?>
-            <tr class="small"><td><?= htmlspecialchars($allocation['purpose'],ENT_QUOTES,'UTF-8') ?></td><td><?= htmlspecialchars($allocation['status'],ENT_QUOTES,'UTF-8') ?></td><td><?= !empty($allocation['evidence_url'])?'Recorded':'Missing evidence' ?></td><td class="text-end fw-bold"><?= formatCurrency($allocation['amount']) ?></td></tr>
+            <?php foreach($allocations as $allocation):
+                $evidenceState = $auditEvidenceBySource['allocation:' . (int) $allocation['id']] ?? ['confirmed'=>0,'pending'=>0,'not_confirmed'=>0];
+                $evidenceLabel = $evidenceState['confirmed'] > 0
+                    ? $evidenceState['confirmed'] . ' human-confirmed document(s)'
+                    : ($evidenceState['pending'] > 0 ? 'Pending human review' : 'No human-confirmed evidence');
+            ?>
+            <tr class="small">
+                <td><?= htmlspecialchars($allocation['purpose'],ENT_QUOTES,'UTF-8') ?></td>
+                <td><?= htmlspecialchars($allocation['status'],ENT_QUOTES,'UTF-8') ?></td>
+                <td>
+                    <?= htmlspecialchars($evidenceLabel, ENT_QUOTES, 'UTF-8') ?>
+                    <?php if($evidenceState['not_confirmed'] > 0): ?><span class="text-warning">(<?= $evidenceState['not_confirmed'] ?> flagged/rejected)</span><?php endif; ?>
+                    <?php if(!empty($allocation['evidence_url'])): ?><div class="text-muted">URL recorded; not treated as human-confirmed</div><?php endif; ?>
+                </td>
+                <td class="text-end fw-bold"><?= formatCurrency($allocation['amount']) ?></td>
+            </tr>
             <?php endforeach;?>
             </tbody></table></div><?php endif;?>
         </section>
@@ -174,9 +219,24 @@ if ($campaign) {
         <section class="impact-report-section">
             <div class="fw-bold small mb-2">Disbursement Records (<?= count($disbursements) ?>)</div>
             <?php if(!$disbursements): ?><div class="text-muted small">No disbursement records.</div><?php else: ?>
-            <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Title</th><th>Beneficiary</th><th>Status</th><th class="text-end">Amount</th></tr></thead><tbody>
-            <?php foreach($disbursements as $disbursement): ?>
-            <tr class="small"><td><?= htmlspecialchars($disbursement['title'],ENT_QUOTES,'UTF-8') ?></td><td><?= htmlspecialchars($disbursement['beneficiary'],ENT_QUOTES,'UTF-8') ?></td><td><?= htmlspecialchars($disbursement['status'],ENT_QUOTES,'UTF-8') ?></td><td class="text-end fw-bold"><?= formatCurrency($disbursement['amount']) ?></td></tr>
+            <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Title</th><th>Beneficiary</th><th>Status</th><th>Evidence</th><th class="text-end">Amount</th></tr></thead><tbody>
+            <?php foreach($disbursements as $disbursement):
+                $evidenceState = $auditEvidenceBySource['disbursement:' . (int) $disbursement['id']] ?? ['confirmed'=>0,'pending'=>0,'not_confirmed'=>0];
+                $evidenceLabel = $evidenceState['confirmed'] > 0
+                    ? $evidenceState['confirmed'] . ' human-confirmed document(s)'
+                    : ($evidenceState['pending'] > 0 ? 'Pending human review' : 'No human-confirmed evidence');
+            ?>
+            <tr class="small">
+                <td><?= htmlspecialchars($disbursement['title'],ENT_QUOTES,'UTF-8') ?></td>
+                <td><?= htmlspecialchars($disbursement['beneficiary'],ENT_QUOTES,'UTF-8') ?></td>
+                <td><?= htmlspecialchars($disbursement['status'],ENT_QUOTES,'UTF-8') ?></td>
+                <td>
+                    <?= htmlspecialchars($evidenceLabel, ENT_QUOTES, 'UTF-8') ?>
+                    <?php if($evidenceState['not_confirmed'] > 0): ?><span class="text-warning">(<?= $evidenceState['not_confirmed'] ?> flagged/rejected)</span><?php endif; ?>
+                    <?php if(!empty($disbursement['evidence_url'])): ?><div class="text-muted">URL recorded; not treated as human-confirmed</div><?php endif; ?>
+                </td>
+                <td class="text-end fw-bold"><?= formatCurrency($disbursement['amount']) ?></td>
+            </tr>
             <?php endforeach;?>
             </tbody></table></div><?php endif;?>
         </section>

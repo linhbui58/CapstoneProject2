@@ -2,13 +2,22 @@
 $pageTitle  = 'Edit Campaign';
 $activePage = 'campaigns';
 require_once dirname(__DIR__) . '/includes/header.php';
+require_once dirname(__DIR__) . '/includes/campaign_validation.php';
 requireRole('campaign_staff');
 
 $db     = getApplicationDB();
 $id     = (int)($_GET['id'] ?? 0);
 $errors = [];
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
-$campaign = $db->query("SELECT * FROM campaigns WHERE id=$id LIMIT 1")->fetch_assoc();
+$campaignStmt = $db->prepare('SELECT * FROM campaigns WHERE id = ? LIMIT 1');
+if (!$campaignStmt || !$campaignStmt->bind_param('i', $id) || !$campaignStmt->execute()) {
+    throw new RuntimeException('Unable to load campaign for editing: ' . ($campaignStmt ? $campaignStmt->error : $db->error));
+}
+$campaign = $campaignStmt->get_result()->fetch_assoc();
+$campaignStmt->close();
 if (!$campaign) {
     setFlash('danger', 'Campaign not found.');
     redirect(SITE_URL . '/campaign_staff/campaigns.php');
@@ -26,17 +35,38 @@ if ($hasAiPlan) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        setFlash('danger', 'Invalid security token. Refresh the page and try again.');
+        redirect(SITE_URL . '/campaign_staff/edit_campaign.php?id=' . $id);
+    }
+
     $title       = sanitize($_POST['title'] ?? '');
     $description = sanitize($_POST['description'] ?? '');
-    $target      = (float)($_POST['target_amount'] ?? 0);
+    $targetInput = $_POST['target_amount'] ?? '';
+    $target      = is_scalar($targetInput) && is_numeric($targetInput) ? (float) $targetInput : 0;
     $start_date  = sanitize($_POST['start_date'] ?? '');
     $end_date    = sanitize($_POST['end_date'] ?? '');
     $status      = sanitize($_POST['status'] ?? 'draft');
+    $location = validateCampaignLocation(
+        sanitize($_POST['location_name'] ?? ''),
+        sanitize($_POST['latitude'] ?? ''),
+        sanitize($_POST['longitude'] ?? '')
+    );
+    $errors = array_merge($errors, $location['errors']);
     $image_url   = $campaign['image_url']; // keep existing by default
     $image_type  = $_POST['image_type'] ?? 'url';
 
     if ($image_type === 'url') {
-        $image_url = sanitize($_POST['image_url'] ?? '');
+        $submittedImageUrl = sanitize($_POST['image_url'] ?? '');
+        if ($submittedImageUrl !== '') {
+            if (strlen($submittedImageUrl) > 255 || filter_var($submittedImageUrl, FILTER_VALIDATE_URL) === false
+                || !in_array(strtolower((string) parse_url($submittedImageUrl, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+                $errors[] = 'Enter a valid HTTP or HTTPS image URL (255 characters or fewer).';
+            } else {
+                $image_url = $submittedImageUrl;
+            }
+        }
     } elseif ($image_type === 'upload') {
         $file = $_FILES['image_file'] ?? null;
         if (!$file || $file['error'] === UPLOAD_ERR_NO_FILE) {
@@ -70,22 +100,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($image_type === 'remove') {
         $image_url = '';
+    } else {
+        $errors[] = 'Select a valid image option.';
     }
 
     if (empty($title))      $errors[] = 'Title is required.';
     if ($target <= 0)       $errors[] = 'Target amount must be > 0.';
-    if (empty($start_date) || empty($end_date)) $errors[] = 'Dates are required.';
-    if (!empty($start_date) && !empty($end_date) && $end_date <= $start_date)
+    if (!in_array($status, campaignAllowedStatuses(), true)) $errors[] = 'Select a valid campaign status.';
+    $startDate = parseCampaignDate($start_date);
+    $endDate = parseCampaignDate($end_date);
+    if ($startDate === null) $errors[] = 'Enter a valid start date.';
+    if ($endDate === null)   $errors[] = 'Enter a valid end date.';
+    if ($startDate !== null && $endDate !== null && $endDate <= $startDate)
         $errors[] = 'End date must be after start date.';
 
     if (empty($errors)) {
-        $te  = $db->real_escape_string($title);
-        $de  = $db->real_escape_string($description);
-        $se  = $db->real_escape_string($status);
-        $ie  = $db->real_escape_string($image_url);
-        $db->query("UPDATE campaigns SET title='$te', description='$de', target_amount=$target,
-                    start_date='$start_date', end_date='$end_date', status='$se', image_url='$ie'
-                    WHERE id=$id");
+        $locationName = $location['location_name'];
+        $latitude = $location['latitude'];
+        $longitude = $location['longitude'];
+        $stmt = $db->prepare('
+            UPDATE campaigns
+            SET title = ?, description = ?, target_amount = ?, start_date = ?, end_date = ?,
+                location_name = ?, latitude = ?, longitude = ?, status = ?, image_url = ?
+            WHERE id = ?
+        ');
+        if (!$stmt) {
+            throw new RuntimeException('Unable to prepare campaign update: ' . $db->error);
+        }
+        if (!$stmt->bind_param(
+            'ssdsssssssi',
+            $title,
+            $description,
+            $target,
+            $start_date,
+            $end_date,
+            $locationName,
+            $latitude,
+            $longitude,
+            $status,
+            $image_url,
+            $id
+        ) || !$stmt->execute()) {
+            $error = $stmt->error;
+            $stmt->close();
+            throw new RuntimeException('Unable to update campaign: ' . $error);
+        }
+        $stmt->close();
         setFlash('success', "Campaign updated successfully!");
         redirect(SITE_URL . '/campaign_staff/campaigns.php');
     }
@@ -124,6 +184,7 @@ $current_img = $campaign['image_url'] ?? '';
     <!-- Main form -->
     <form method="POST" enctype="multipart/form-data"
           style="background:white;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
 
         <div style="padding:14px 20px;border-bottom:1px solid #f1f5f9;font-size:.86rem;font-weight:700;color:#0f172a;">
             <i class="bi bi-megaphone me-2" style="color:#d97706;"></i>Campaign Details
@@ -236,6 +297,27 @@ $current_img = $campaign['image_url'] ?? '';
             <!-- ══ END IMAGE ══ -->
 
             <!-- Target amount -->
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:16px;">
+                <div>
+                    <label style="display:block;font-size:.75rem;font-weight:600;color:#374151;margin-bottom:5px;">Location Name</label>
+                    <input type="text" name="location_name" maxlength="200"
+                           style="width:100%;padding:9px 12px;border:1.5px solid #e2e8f0;border-radius:9px;font-size:.84rem;color:#0f172a;"
+                           value="<?= htmlspecialchars($campaign['location_name'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                </div>
+                <div>
+                    <label style="display:block;font-size:.75rem;font-weight:600;color:#374151;margin-bottom:5px;">Latitude</label>
+                    <input type="number" name="latitude" step="any" min="-90" max="90"
+                           style="width:100%;padding:9px 12px;border:1.5px solid #e2e8f0;border-radius:9px;font-size:.84rem;color:#0f172a;"
+                           value="<?= htmlspecialchars((string) ($campaign['latitude'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                </div>
+                <div>
+                    <label style="display:block;font-size:.75rem;font-weight:600;color:#374151;margin-bottom:5px;">Longitude</label>
+                    <input type="number" name="longitude" step="any" min="-180" max="180"
+                           style="width:100%;padding:9px 12px;border:1.5px solid #e2e8f0;border-radius:9px;font-size:.84rem;color:#0f172a;"
+                           value="<?= htmlspecialchars((string) ($campaign['longitude'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                </div>
+            </div>
+
             <div style="margin-bottom:16px;">
                 <label style="display:block;font-size:.75rem;font-weight:600;color:#374151;margin-bottom:5px;">
                     Target Amount (VND) <span style="color:#ef4444;">*</span>

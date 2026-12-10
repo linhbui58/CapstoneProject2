@@ -7,6 +7,9 @@ requireRole('campaign_staff');
 $db  = getApplicationDB();
 $uid = $user['id'];
 $errors = [];
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
 // Upload helper
 function uploadUpdateImage(array $file): ?string {
@@ -30,17 +33,34 @@ function uploadUpdateImage(array $file): ?string {
 
 // Handle POST
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        setFlash('danger', 'Invalid security token. Refresh the page and try again.');
+        redirect(SITE_URL . '/campaign_staff/campaign_updates.php');
+    }
+
     $action = $_POST['action'] ?? 'create';
 
     if ($action === 'delete') {
         $del_id = (int)($_POST['update_id'] ?? 0);
-        $row = $db->query("SELECT image_url FROM campaign_updates WHERE id=$del_id AND posted_by=$uid")->fetch_assoc();
+        $lookup = $db->prepare('SELECT image_url FROM campaign_updates WHERE id = ? AND posted_by = ?');
+        if (!$lookup || !$lookup->bind_param('ii', $del_id, $uid) || !$lookup->execute()) {
+            throw new RuntimeException('Unable to load campaign update for deletion: ' . ($lookup ? $lookup->error : $db->error));
+        }
+        $row = $lookup->get_result()->fetch_assoc();
+        $lookup->close();
         if ($row) {
+            $delete = $db->prepare('DELETE FROM campaign_updates WHERE id = ? AND posted_by = ?');
+            if (!$delete || !$delete->bind_param('ii', $del_id, $uid) || !$delete->execute()) {
+                throw new RuntimeException('Unable to delete campaign update: ' . ($delete ? $delete->error : $db->error));
+            }
+            $delete->close();
             if ($row['image_url']) {
                 $p = dirname(__DIR__) . '/' . $row['image_url'];
-                if (file_exists($p)) @unlink($p);
+                if (is_file($p) && !unlink($p)) {
+                    error_log('Unable to remove campaign update image: ' . $p);
+                }
             }
-            $db->query("DELETE FROM campaign_updates WHERE id=$del_id AND posted_by=$uid");
             setFlash('success', 'Update deleted.');
         }
         redirect(SITE_URL . '/campaign_staff/campaign_updates.php?campaign_id=' . (int)($_POST['campaign_id'] ?? 0));
@@ -62,14 +82,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (empty($errors)) {
-        $t = $db->real_escape_string($title);
-        $c = $db->real_escape_string($content);
-        $u = $image_url ? "'".$db->real_escape_string($image_url)."'" : 'NULL';
         $save_error = null;
         try {
-            $saved = $db->query("INSERT INTO campaign_updates (campaign_id, title, content, image_url, posted_by, is_published)
-                                 VALUES ($campaign_id, '$t', '$c', $u, $uid, $published)");
+            $insert = $db->prepare('
+                INSERT INTO campaign_updates (campaign_id, title, content, image_url, posted_by, is_published)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ');
+            if (!$insert) {
+                throw new RuntimeException($db->error);
+            }
+            $saved = $insert->bind_param('isssii', $campaign_id, $title, $content, $image_url, $uid, $published)
+                && $insert->execute();
+            if (!$saved) {
+                $save_error = $insert->error;
+            }
+            $insert->close();
         } catch (mysqli_sql_exception $e) {
+            $saved = false;
+            $save_error = $e->getMessage();
+        } catch (RuntimeException $e) {
             $saved = false;
             $save_error = $e->getMessage();
         }
@@ -79,20 +110,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Unable to save the campaign update. Please try again or contact the administrator.';
         } else {
             // Notify donors who donated to this campaign
-            $donors = $db->query("SELECT DISTINCT donor_id FROM donations WHERE campaign_id=$campaign_id AND status='verified'");
-            $camp_title = $db->query("SELECT title FROM campaigns WHERE id=$campaign_id")->fetch_assoc()['title'] ?? '';
-            $ct = $db->real_escape_string($camp_title);
-            $tt = $db->real_escape_string($title);
+            $donorLookup = $db->prepare("SELECT DISTINCT donor_id FROM donations WHERE campaign_id = ? AND status = 'verified'");
+            $donorLookup->bind_param('i', $campaign_id);
+            $donorLookup->execute();
+            $donors = $donorLookup->get_result();
+            $campaignLookup = $db->prepare('SELECT title FROM campaigns WHERE id = ?');
+            $campaignLookup->bind_param('i', $campaign_id);
+            $campaignLookup->execute();
+            $camp_title = $campaignLookup->get_result()->fetch_assoc()['title'] ?? '';
+            $campaignLookup->close();
+            $notification = $db->prepare('INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)');
+            if (!$notification) {
+                throw new RuntimeException('Unable to prepare campaign update notifications: ' . $db->error);
+            }
+            $notificationTitle = 'Campaign Update: ' . $camp_title;
+            $notificationMessage = 'New update posted: ' . $title . '. Check the campaign page for details.';
+            $notificationType = 'campaign_update';
             if ($donors) {
                 while ($d = $donors->fetch_assoc()) {
                     $did = (int)$d['donor_id'];
-                    $db->query("INSERT INTO notifications (user_id, title, message, type)
-                                VALUES ($did,
-                                        'Campaign Update: $ct',
-                                        'New update posted: $tt. Check the campaign page for details.',
-                                        'campaign_update')");
+                    if (!$notification->bind_param('isss', $did, $notificationTitle, $notificationMessage, $notificationType)
+                        || !$notification->execute()) {
+                        throw new RuntimeException('Unable to notify campaign donor: ' . $notification->error);
+                    }
                 }
             }
+            $notification->close();
+            $donorLookup->close();
 
             setFlash('success', 'Update published! Donors have been notified.');
             redirect(SITE_URL . '/campaign_staff/campaign_updates.php?campaign_id=' . $campaign_id);
@@ -136,6 +180,7 @@ $updates = $db->query("
 <div style="position:sticky;top:80px;">
     <form method="POST" enctype="multipart/form-data"
           style="background:white;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.05);">
+       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="action" value="create">
         <div style="background:linear-gradient(135deg,#7c3aed,#6d28d9);padding:16px 20px;display:flex;align-items:center;gap:10px;">
             <div style="width:36px;height:36px;background:rgba(255,255,255,.15);border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
@@ -277,6 +322,7 @@ $updates = $db->query("
                 </div>
                 <!-- Delete -->
                 <form method="POST" onsubmit="return confirm('Delete this update?')" style="flex-shrink:0;">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="action" value="delete">
                     <input type="hidden" name="update_id" value="<?= $u['id'] ?>">
                     <input type="hidden" name="campaign_id" value="<?= $filter_campaign ?>">

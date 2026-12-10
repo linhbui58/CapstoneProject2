@@ -1,21 +1,19 @@
 <?php
 
+require_once __DIR__ . '/campaign_validation.php';
+
 $db = getApplicationDB();
-$db->query("ALTER TABLE campaigns
-    ADD COLUMN IF NOT EXISTS location_name VARCHAR(200) NULL,
-    ADD COLUMN IF NOT EXISTS latitude DECIMAL(10,7) NULL,
-    ADD COLUMN IF NOT EXISTS longitude DECIMAL(10,7) NULL");
 
 $statusFilter = trim((string)($_GET['status'] ?? ''));
 $campaignFilter = (int)($_GET['campaign_id'] ?? 0);
-if (!in_array($statusFilter, ['active','completed','draft','closed',''], true)) $statusFilter = '';
+if (!in_array($statusFilter, campaignAllowedStatuses(), true)) {
+    $statusFilter = '';
+}
+if ($campaignFilter < 0) {
+    $campaignFilter = 0;
+}
 
-$where = ["c.latitude IS NOT NULL", "c.longitude IS NOT NULL",
-          "c.latitude BETWEEN -90 AND 90", "c.longitude BETWEEN -180 AND 180"];
-if ($statusFilter !== '') $where[] = "c.status='" . $db->real_escape_string($statusFilter) . "'";
-if ($campaignFilter > 0) $where[] = "c.id=" . $campaignFilter;
-
-$campaignsRes = $db->query("
+$campaignStmt = $db->prepare("
     SELECT c.id,c.title,c.status,c.location_name,c.latitude,c.longitude,c.target_amount,c.raised_amount,
            COALESCE(u.update_count,0) AS update_count
     FROM campaigns c
@@ -25,13 +23,24 @@ $campaignsRes = $db->query("
         WHERE is_published=1
         GROUP BY campaign_id
     ) u ON u.campaign_id=c.id
-    WHERE " . implode(' AND ', $where) . "
+    WHERE c.latitude IS NOT NULL AND c.longitude IS NOT NULL
+      AND c.latitude BETWEEN -90 AND 90 AND c.longitude BETWEEN -180 AND 180
+      AND c.location_name IS NOT NULL AND TRIM(c.location_name) <> ''
+      AND (? = '' OR c.status = ?)
+      AND (? = 0 OR c.id = ?)
     ORDER BY c.status ASC,c.title ASC
 ");
+if (!$campaignStmt
+    || !$campaignStmt->bind_param('ssii', $statusFilter, $statusFilter, $campaignFilter, $campaignFilter)
+    || !$campaignStmt->execute()) {
+    throw new RuntimeException('Unable to load campaigns for the impact map: ' . ($campaignStmt ? $campaignStmt->error : $db->error));
+}
+$campaignsRes = $campaignStmt->get_result();
 $markers = [];
 if ($campaignsRes) {
     while ($row=$campaignsRes->fetch_assoc()) $markers[]=$row;
 }
+$campaignStmt->close();
 
 $campaignOptions = $db->query("SELECT id,title,status FROM campaigns ORDER BY title ASC");
 ?>

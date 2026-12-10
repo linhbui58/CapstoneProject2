@@ -2,25 +2,46 @@
 $pageTitle  = 'Create Campaign';
 $activePage = 'create_campaign';
 require_once dirname(__DIR__) . '/includes/header.php';
+require_once dirname(__DIR__) . '/includes/campaign_validation.php';
 requireRole('campaign_staff');
 
 $db  = getApplicationDB();
 $uid = $user['id'];
 $errors = [];
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        setFlash('danger', 'Invalid security token. Refresh the page and try again.');
+        redirect(SITE_URL . '/campaign_staff/create_campaign.php');
+    }
+
     $title       = sanitize($_POST['title'] ?? '');
     $description = sanitize($_POST['description'] ?? '');
-    $target      = (float)($_POST['target_amount'] ?? 0);
+    $targetInput = $_POST['target_amount'] ?? '';
+    $target      = is_scalar($targetInput) && is_numeric($targetInput) ? (float) $targetInput : 0;
     $start_date  = sanitize($_POST['start_date'] ?? '');
     $end_date    = sanitize($_POST['end_date'] ?? '');
     $status      = sanitize($_POST['status'] ?? 'draft');
+    $location = validateCampaignLocation(
+        sanitize($_POST['location_name'] ?? ''),
+        sanitize($_POST['latitude'] ?? ''),
+        sanitize($_POST['longitude'] ?? '')
+    );
+    $errors = array_merge($errors, $location['errors']);
     $image_url   = '';
     $image_type  = $_POST['image_type'] ?? 'url';
 
     if ($image_type === 'url') {
         $image_url = sanitize($_POST['image_url'] ?? '');
-    } elseif ($image_type === 'upload' && isset($_FILES['image_file']) && $_FILES['image_file']['error'] === 0) {
+        if ($image_url !== '' && (strlen($image_url) > 255 || filter_var($image_url, FILTER_VALIDATE_URL) === false
+            || !in_array(strtolower((string) parse_url($image_url, PHP_URL_SCHEME)), ['http', 'https'], true))) {
+            $errors[] = 'Enter a valid HTTP or HTTPS image URL (255 characters or fewer).';
+        }
+    } elseif ($image_type === 'upload' && isset($_FILES['image_file']) && $_FILES['image_file']['error'] === UPLOAD_ERR_OK) {
         $file = $_FILES['image_file'];
         if ($file['size'] > 5*1024*1024) {
             $errors[] = 'Image size must be under 5MB.';
@@ -32,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $mime = finfo_file($finfo, $file['tmp_name']);
                 finfo_close($finfo);
                 $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif'];
-                if (!isset($extensions[$mime])) {
+                if (!isset($extensions[$mime]) || getimagesize($file['tmp_name']) === false) {
                     $errors[] = 'Image must be JPG, PNG, WEBP or GIF.';
                 } else {
                     $filename = 'camp_'.time().'_'.bin2hex(random_bytes(8)).'.'.$extensions[$mime];
@@ -47,21 +68,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
+    } elseif ($image_type === 'upload' && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+        $errors[] = 'Image upload failed. Please try again.';
+    } elseif (!in_array($image_type, ['url', 'upload'], true)) {
+        $errors[] = 'Select a valid image option.';
     }
 
     if (empty($title))      $errors[] = 'Campaign title is required.';
     if ($target <= 0)       $errors[] = 'Target amount must be greater than 0.';
-    if (empty($start_date)) $errors[] = 'Start date is required.';
-    if (empty($end_date))   $errors[] = 'End date is required.';
-    if (!empty($start_date) && !empty($end_date) && $end_date <= $start_date)
+    if (!in_array($status, campaignAllowedStatuses(), true)) $errors[] = 'Select a valid campaign status.';
+    $startDate = parseCampaignDate($start_date);
+    $endDate = parseCampaignDate($end_date);
+    if ($startDate === null) $errors[] = 'Enter a valid start date.';
+    if ($endDate === null)   $errors[] = 'Enter a valid end date.';
+    if ($startDate !== null && $endDate !== null && $endDate <= $startDate)
         $errors[] = 'End date must be after start date.';
 
     if (empty($errors)) {
-        $te=$db->real_escape_string($title);
-        $de=$db->real_escape_string($description);
-        $ie=$db->real_escape_string($image_url);
-        $se=$db->real_escape_string(in_array($status,['draft','active'])?$status:'draft');
-        $db->query("INSERT INTO campaigns (title,description,target_amount,start_date,end_date,status,image_url,created_by) VALUES ('$te','$de',$target,'$start_date','$end_date','$se','$ie',$uid)");
+        $latitude = $location['latitude'];
+        $longitude = $location['longitude'];
+        $locationName = $location['location_name'];
+        $stmt = $db->prepare('
+            INSERT INTO campaigns
+                (title, description, target_amount, start_date, end_date, location_name, latitude, longitude, status, image_url, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ');
+        if (!$stmt) {
+            throw new RuntimeException('Unable to prepare campaign creation: ' . $db->error);
+        }
+        if (!$stmt->bind_param(
+            'ssdsssssssi',
+            $title,
+            $description,
+            $target,
+            $start_date,
+            $end_date,
+            $locationName,
+            $latitude,
+            $longitude,
+            $status,
+            $image_url,
+            $uid
+        ) || !$stmt->execute()) {
+            $error = $stmt->error;
+            $stmt->close();
+            throw new RuntimeException('Unable to create campaign: ' . $error);
+        }
+        $stmt->close();
         setFlash('success', "Campaign \"$title\" created successfully!");
         redirect(SITE_URL.'/campaign_staff/campaigns.php');
     }
@@ -108,6 +161,7 @@ $suggestions = array(
 
 <!-- ═══ MAIN FORM ═══════════════════════════════ -->
 <form method="POST" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
     <!-- Step 1: Basic Info -->
     <div style="background:white;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;margin-bottom:16px;">
         <div style="padding:13px 20px;border-bottom:1px solid #f1f5f9;background:linear-gradient(135deg,#f0fdf4,#dcfce7);display:flex;align-items:center;gap:10px;">
@@ -215,6 +269,27 @@ $suggestions = array(
             </div>
         </div>
         <div style="padding:20px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:15px;">
+                <div>
+                    <label style="display:block;font-size:.74rem;font-weight:600;color:#374151;margin-bottom:5px;">Location Name</label>
+                    <input type="text" name="location_name" maxlength="200"
+                           style="width:100%;height:42px;padding:0 13px;border:1.5px solid #e2e8f0;border-radius:9px;font-size:.83rem;color:#0f172a;"
+                           placeholder="Actual campaign location"
+                           value="<?= htmlspecialchars($_POST['location_name'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                </div>
+                <div>
+                    <label style="display:block;font-size:.74rem;font-weight:600;color:#374151;margin-bottom:5px;">Latitude</label>
+                    <input type="number" name="latitude" step="any" min="-90" max="90"
+                           style="width:100%;height:42px;padding:0 13px;border:1.5px solid #e2e8f0;border-radius:9px;font-size:.83rem;color:#0f172a;"
+                           value="<?= htmlspecialchars($_POST['latitude'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                </div>
+                <div>
+                    <label style="display:block;font-size:.74rem;font-weight:600;color:#374151;margin-bottom:5px;">Longitude</label>
+                    <input type="number" name="longitude" step="any" min="-180" max="180"
+                           style="width:100%;height:42px;padding:0 13px;border:1.5px solid #e2e8f0;border-radius:9px;font-size:.83rem;color:#0f172a;"
+                           value="<?= htmlspecialchars($_POST['longitude'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                </div>
+            </div>
             <!-- Target amount -->
             <div style="margin-bottom:15px;">
                 <label style="display:block;font-size:.74rem;font-weight:600;color:#374151;margin-bottom:5px;">Target Amount (VND) <span style="color:#ef4444;">*</span></label>

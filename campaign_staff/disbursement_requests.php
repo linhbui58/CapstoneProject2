@@ -8,6 +8,9 @@ require_once dirname(__DIR__) . '/includes/funds.php';
 $db  = getApplicationDB();
 $uid = $user['id'];
 $errors = [];
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
 function uploadDisbursEvidence(array $file): ?string {
     if ($file['error'] === UPLOAD_ERR_NO_FILE) return null;
@@ -29,6 +32,12 @@ function uploadDisbursEvidence(array $file): ?string {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        setFlash('danger', 'Invalid security token. Refresh the page and try again.');
+        redirect(SITE_URL . '/campaign_staff/disbursement_requests.php');
+    }
+
     $action = $_POST['action'] ?? 'create';
 
     // ── Upload evidence after disbursement ────────────────
@@ -150,16 +159,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (empty($errors)) {
-        $t  = $db->real_escape_string($title);
-        $b  = $db->real_escape_string($beneficiary);
-        $p  = $db->real_escape_string($purpose);
-        $j  = $db->real_escape_string($justification);
-        $db->query("INSERT INTO disbursement_requests (campaign_id, title, beneficiary, amount, purpose, justification, requested_by, status)
-                    VALUES ($campaign_id, '$t', '$b', $amount, '$p', '$j', $uid, 'pending')");
+        $requestInsert = $db->prepare("
+            INSERT INTO disbursement_requests
+                (campaign_id, title, beneficiary, amount, purpose, justification, requested_by, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+        ");
+        if (!$requestInsert || !$requestInsert->bind_param(
+            'issdssi',
+            $campaign_id,
+            $title,
+            $beneficiary,
+            $amount,
+            $purpose,
+            $justification,
+            $uid
+        ) || !$requestInsert->execute()) {
+            throw new RuntimeException('Unable to save disbursement request: ' . ($requestInsert ? $requestInsert->error : $db->error));
+        }
+        $requestInsert->close();
 
         // Notify manager
         $managers = $db->query("SELECT id FROM users WHERE role='manager' AND is_active=1");
-        $camp_t = $db->query("SELECT title FROM campaigns WHERE id=$campaign_id")->fetch_assoc()['title'] ?? '';
+        $campaignLookup = $db->prepare('SELECT title FROM campaigns WHERE id = ?');
+        if (!$campaignLookup
+            || !$campaignLookup->bind_param('i', $campaign_id)
+            || !$campaignLookup->execute()) {
+            throw new RuntimeException('Unable to load campaign title for notification: ' . ($campaignLookup ? $campaignLookup->error : $db->error));
+        }
+        $camp_t = $campaignLookup->get_result()->fetch_assoc()['title'] ?? '';
+        $campaignLookup->close();
         $notificationMessage = 'Campaign Staff submitted a disbursement request for "' . $camp_t . '": '
             . $title . ' (' . number_format($amount, 0, ',', '.') . ' VND). Please review.';
         $notificationInsert = $db->prepare(
@@ -245,6 +273,7 @@ $approved_count= (int)$db->query("SELECT COUNT(*) as c FROM disbursement_request
 <div style="position:sticky;top:80px;">
     <form method="POST"
           style="background:white;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,.07);">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="action" value="create">
         <!-- Header -->
         <div style="background:linear-gradient(135deg,#1447c0,#0d2157);padding:18px 22px;display:flex;align-items:center;gap:12px;">
@@ -452,6 +481,7 @@ $approved_count= (int)$db->query("SELECT COUNT(*) as c FROM disbursement_request
                 <i class="bi bi-paperclip" style="color:#d97706;"></i> Upload Receipt / Evidence
             </div>
             <form method="POST" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:8px;">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
                 <input type="hidden" name="action" value="upload_evidence">
                 <input type="hidden" name="req_id" value="<?= $r['id'] ?>">
                 <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;">

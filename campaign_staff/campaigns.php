@@ -2,6 +2,7 @@
 $pageTitle  = 'Campaigns';
 $activePage = 'campaigns';
 require_once dirname(__DIR__) . '/includes/header.php';
+require_once dirname(__DIR__) . '/includes/campaign_validation.php';
 requireRole('campaign_staff');
 $db  = getApplicationDB();
 $uid = $user['id'];
@@ -77,20 +78,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     redirect(SITE_URL . '/campaign_staff/campaigns.php');
 }
 
-$filter = $_GET['status'] ?? '';
-$where  = $filter ? "WHERE c.status='".$db->real_escape_string($filter)."'" : '';
+$filter = trim((string) ($_GET['status'] ?? ''));
+if (!in_array($filter, campaignAllowedStatuses(), true)) {
+    $filter = '';
+}
 
-$campaigns = $db->query("
+$campaignStmt = $db->prepare("
     SELECT c.*,
            COUNT(DISTINCT d.id) as donation_count,
            DATEDIFF(c.end_date,CURDATE()) as days_left,
            ROUND((c.raised_amount/c.target_amount)*100,1) as pct
     FROM campaigns c
     LEFT JOIN donations d ON d.campaign_id=c.id AND d.status='verified'
-    $where
+    WHERE (? = '' OR c.status = ?)
     GROUP BY c.id
     ORDER BY c.created_at DESC
 ");
+if (!$campaignStmt
+    || !$campaignStmt->bind_param('ss', $filter, $filter)
+    || !$campaignStmt->execute()) {
+    throw new RuntimeException('Unable to load campaigns: ' . ($campaignStmt ? $campaignStmt->error : $db->error));
+}
+$campaigns = $campaignStmt->get_result();
 
 $counts = array();
 foreach(array('active','draft','completed','closed') as $s){
@@ -98,6 +107,7 @@ foreach(array('active','draft','completed','closed') as $s){
     $counts[$s]=(int)$r->fetch_assoc()['c'];
 }
 $total = array_sum($counts);
+$campaignStmt->close();
 
 $status_styles = array(
     'active'    => array('bg'=>'#dcfce7','color'=>'#15803d','border'=>'#bbf7d0','label'=>'Active'),

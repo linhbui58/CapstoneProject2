@@ -201,6 +201,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 -- SAMPLE DATA
 -- =====================================================
 
+/*
 -- Default password for all accounts: password
 INSERT INTO users (name, email, password, role, phone) VALUES
 ('Admin Manager', 'manager@vcf.org', '$2y$10$LfdPDdyZT.2izrk1brK/BOej7sCcWkRjgbWuEkB7r3gTNbEIpIPiW', 'manager', '0901234567'),
@@ -216,6 +217,7 @@ INSERT INTO campaigns (title, description, target_amount, raised_amount, start_d
 ('Clean Water Initiative', 'Provide clean water access to remote communities in the Central Highlands. This campaign aims to build water filtration systems and wells.', 300000000, 210000000, '2026-02-01', '2026-10-31', 'active', 3),
 ('Healthcare Outreach Program', 'Mobile healthcare units to bring medical services to underserved communities across Vietnam.', 800000000, 45000000, '2026-03-01', '2026-12-31', 'active', 3);
 
+*/
 -- =====================================================
 -- END OF SCHEMA
 -- =====================================================
@@ -227,22 +229,27 @@ INSERT INTO campaigns (title, description, target_amount, raised_amount, start_d
 -- =====================================================
 USE vcf_donation;
 
--- Clear existing data (keep users)
-SET FOREIGN_KEY_CHECKS = 0;
-TRUNCATE TABLE verification_history;
-TRUNCATE TABLE fund_allocations;
-TRUNCATE TABLE transactions;
-TRUNCATE TABLE donations;
-TRUNCATE TABLE notifications;
-TRUNCATE TABLE campaigns;
-TRUNCATE TABLE donor_profiles;
-SET FOREIGN_KEY_CHECKS = 1;
+DELIMITER $$
+DROP PROCEDURE IF EXISTS assert_vcf_demo_database_empty$$
+CREATE PROCEDURE assert_vcf_demo_database_empty()
+BEGIN
+    IF EXISTS (SELECT 1 FROM users LIMIT 1)
+       OR EXISTS (SELECT 1 FROM campaigns LIMIT 1)
+       OR EXISTS (SELECT 1 FROM donations LIMIT 1)
+       OR EXISTS (SELECT 1 FROM transactions LIMIT 1)
+       OR EXISTS (SELECT 1 FROM fund_allocations LIMIT 1)
+       OR EXISTS (SELECT 1 FROM disbursement_requests LIMIT 1) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Demo seed stopped: existing application or financial records were found.';
+    END IF;
+END$$
+CALL assert_vcf_demo_database_empty()$$
+DROP PROCEDURE assert_vcf_demo_database_empty$$
+DELIMITER ;
 
 -- =====================================================
--- USERS — password = 'password' for all
+-- USERS — password = 'password' for all demo accounts
 -- =====================================================
-DELETE FROM users;
-
 INSERT INTO users (id, name, email, password, role, phone, is_active) VALUES
 (1, 'Nguyen Thi Man',     'manager@vcf.org',   '$2y$10$LfdPDdyZT.2izrk1brK/BOej7sCcWkRjgbWuEkB7r3gTNbEIpIPiW', 'manager',        '0901234567', 1),
 (2, 'Tran Van Duc',       'finance@vcf.org',   '$2y$10$LfdPDdyZT.2izrk1brK/BOej7sCcWkRjgbWuEkB7r3gTNbEIpIPiW', 'finance_staff',  '0901234568', 1),
@@ -467,6 +474,9 @@ SELECT COUNT(*) as Total_Users FROM users;
 SELECT COUNT(*) as Total_Campaigns FROM campaigns;
 SELECT COUNT(*) as Total_Donations FROM donations;
 SELECT COUNT(*) as Pending_Verification FROM transactions WHERE verification_status='pending_verification';
+SELECT id, title, end_date, status
+FROM campaigns
+WHERE status = 'active' AND end_date < CURRENT_DATE;
 
 -- Email delivery audit log
 CREATE TABLE IF NOT EXISTS email_logs (

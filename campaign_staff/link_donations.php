@@ -5,9 +5,18 @@ require_once dirname(__DIR__) . '/includes/header.php';
 requireRole('campaign_staff');
 
 $db = getApplicationDB();
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
 // Handle link action
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        setFlash('danger', 'Invalid security token. Refresh the page and try again.');
+        redirect(SITE_URL . '/campaign_staff/link_donations.php');
+    }
+
     $donation_id = (int)($_POST['donation_id'] ?? 0);
     $campaign_id = (int)($_POST['campaign_id'] ?? 0);
     $flashType = 'danger';
@@ -165,6 +174,7 @@ if ($unlinked_count === 0):
                         <td class="small text-muted"><?= formatDate($d['created_at']) ?></td>
                         <td>
                             <form method="POST" class="d-flex gap-2 align-items-center">
+                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
                                 <input type="hidden" name="donation_id" value="<?= $d['id'] ?>">
                                 <select name="campaign_id" class="form-select form-select-sm" style="min-width:200px;" required>
                                     <option value="">Select campaign...</option>

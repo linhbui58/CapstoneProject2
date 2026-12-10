@@ -57,7 +57,9 @@ function fetchTransactionWithRisk(mysqli $db, int $transactionId): ?array
     $sql = "
         SELECT t.*, d.amount, d.channel, d.payment_provider, d.frequency, d.message, d.is_anonymous,
                d.created_at AS donation_date, d.id AS donation_id,
+               CASE WHEN t.amount_transferred IS NOT NULL AND t.amount_transferred = d.amount THEN 1 ELSE 0 END AS amount_matches_transfer,
                d.donor_id, u.name AS donor_name, u.email AS donor_email, u.phone AS donor_phone,
+               u.role AS donor_role,
                c.title AS campaign_title, c.id AS campaign_id,
                c.target_amount, c.raised_amount,
                verifier.name AS verified_by_name,
@@ -115,6 +117,63 @@ function fetchTransactionHistory(mysqli $db, int $transactionId): array
 }
 
 /**
+ * Validate transaction details from persisted records, not the submitted checklist.
+ */
+function validateTransactionForVerification(mysqli $db, array $txn): array
+{
+    $transactionId = (int) ($txn['id'] ?? 0);
+    $referenceCode = trim((string) ($txn['reference_code'] ?? ''));
+    $referenceUnique = $referenceCode !== '';
+
+    if ($referenceUnique) {
+        $duplicateCheck = $db->prepare(
+            'SELECT id FROM transactions WHERE reference_code = ? AND id <> ? LIMIT 1 FOR UPDATE'
+        );
+        if (!$duplicateCheck) {
+            throw new RuntimeException('Unable to prepare duplicate reference check: ' . $db->error);
+        }
+        if (!$duplicateCheck->bind_param('si', $referenceCode, $transactionId) || !$duplicateCheck->execute()) {
+            $error = $duplicateCheck->error;
+            $duplicateCheck->close();
+            throw new RuntimeException('Unable to check transaction reference: ' . $error);
+        }
+        $duplicateCheck->store_result();
+        $referenceUnique = $duplicateCheck->num_rows === 0;
+        $duplicateCheck->close();
+    }
+
+    $transactionDate = (string) ($txn['transaction_date'] ?? '');
+    $parsedDate = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $transactionDate);
+    $dateErrors = DateTimeImmutable::getLastErrors();
+    $dateValid = $parsedDate !== false
+        && $parsedDate->format('Y-m-d H:i:s') === $transactionDate
+        && ($dateErrors === false || ($dateErrors['warning_count'] === 0 && $dateErrors['error_count'] === 0));
+
+    $channel = (string) ($txn['channel'] ?? '');
+    $channelValid = in_array($channel, ['bank_transfer', 'e_wallet', 'credit_card', 'paypal', 'cash'], true);
+    $provider = strtolower(trim((string) ($txn['payment_provider'] ?? '')));
+    $providerMatchesChannel = !in_array($provider, ['payos', 'sepay', 'vnpay'], true)
+        || (in_array($provider, ['payos', 'sepay'], true) && $channel === 'bank_transfer')
+        || ($provider === 'vnpay' && $channel === 'credit_card');
+    $paymentInfoPresent = $channelValid
+        && $provider !== ''
+        && $providerMatchesChannel
+        && (in_array($channel, ['cash'], true) || trim((string) ($txn['bank_name'] ?? '')) !== '');
+
+    $checks = [
+        'amount_match' => !empty($txn['amount_matches_transfer']),
+        'ref_code_valid' => $referenceUnique,
+        'donor_info' => ($txn['donor_role'] ?? '') === 'donor'
+            && trim((string) ($txn['donor_name'] ?? '')) !== ''
+            && filter_var((string) ($txn['donor_email'] ?? ''), FILTER_VALIDATE_EMAIL) !== false,
+        'txn_date_valid' => $dateValid,
+        'channel_match' => $paymentInfoPresent,
+    ];
+
+    return $checks;
+}
+
+/**
  * Atomically verify or reject a pending transaction while preserving the
  * Donation -> Receive -> Verify -> Record workflow.
  */
@@ -124,7 +183,8 @@ function processTransactionVerification(
     int $staffUserId,
     string $action,
     string $rejectionReason = '',
-    string $staffNotes = ''
+    string $staffNotes = '',
+    array $checklist = []
 ): array {
     $transactionId = (int) ($txn['id'] ?? 0);
     if ($transactionId <= 0 || !in_array($action, ['verified', 'rejected'], true)) {
@@ -134,14 +194,6 @@ function processTransactionVerification(
     $rejectionReason = trim($rejectionReason);
     if ($action === 'rejected' && $rejectionReason === '') {
         return ['success' => false, 'flash_type' => 'danger', 'message' => 'A rejection reason is required.'];
-    }
-
-    if ($action === 'verified' && in_array($txn['channel'] ?? '', ['paypal', 'credit_card'], true)) {
-        return [
-            'success' => false,
-            'flash_type' => 'danger',
-            'message' => 'Gateway-processed donations can only be verified after their payment provider confirms payment.',
-        ];
     }
 
     $transactionStarted = false;
@@ -164,6 +216,42 @@ function processTransactionVerification(
             return ['success' => false, 'flash_type' => 'warning', 'message' => 'This transaction has already been processed.'];
         }
 
+        $currentTxn = fetchTransactionWithRisk($db, $transactionId);
+        if (!$currentTxn) {
+            throw new RuntimeException('Transaction disappeared while being verified.');
+        }
+
+        $criteriaKeys = ['amount_match', 'ref_code_valid', 'donor_info', 'txn_date_valid', 'channel_match'];
+        $reviewedCriteria = [];
+        foreach ($criteriaKeys as $key) {
+            $reviewedCriteria[$key] = isset($checklist[$key]) && $checklist[$key] === '1';
+        }
+        $validation = validateTransactionForVerification($db, $currentTxn);
+
+        if ($action === 'verified') {
+            if (in_array($currentTxn['channel'] ?? '', ['paypal', 'credit_card'], true)) {
+                $db->rollback();
+                return [
+                    'success' => false,
+                    'flash_type' => 'danger',
+                    'message' => 'Gateway-processed donations can only be verified after their payment provider confirms payment.',
+                ];
+            }
+            if (in_array(false, $reviewedCriteria, true)) {
+                $db->rollback();
+                return ['success' => false, 'flash_type' => 'danger', 'message' => 'Review and check all five verification criteria before approving.'];
+            }
+            if (in_array(false, $validation, true)) {
+                $failed = array_keys(array_filter($validation, static fn(bool $passed): bool => !$passed));
+                $db->rollback();
+                return [
+                    'success' => false,
+                    'flash_type' => 'danger',
+                    'message' => 'Verification blocked: database checks failed for ' . implode(', ', $failed) . '. Reject the transaction with a reason if it cannot be verified.',
+                ];
+            }
+        }
+
         $oldStatus = $lockedStatus;
         $newStatus = $action;
         $rejectionValue = $action === 'rejected' ? $rejectionReason : null;
@@ -181,7 +269,7 @@ function processTransactionVerification(
         }
         $txnUpdate->close();
 
-        $donationId = (int) $txn['donation_id'];
+        $donationId = (int) $currentTxn['donation_id'];
         $donUpdate = $db->prepare("UPDATE donations SET status = ? WHERE id = ? AND status = 'pending'");
         if (!$donUpdate
             || !$donUpdate->bind_param('si', $newStatus, $donationId)
@@ -191,12 +279,12 @@ function processTransactionVerification(
         }
         $donUpdate->close();
 
-        $donationAmount = (float) $txn['amount'];
-        $donorId = (int) $txn['donor_id'];
+        $donationAmount = (float) $currentTxn['amount'];
+        $donorId = (int) $currentTxn['donor_id'];
 
         if ($action === 'verified') {
-            if (!empty($txn['campaign_id'])) {
-                $campaignId = (int) $txn['campaign_id'];
+            if (!empty($currentTxn['campaign_id'])) {
+                $campaignId = (int) $currentTxn['campaign_id'];
                 $campUpdate = $db->prepare('UPDATE campaigns SET raised_amount = raised_amount + ? WHERE id = ?');
                 if (!$campUpdate || !$campUpdate->bind_param('di', $donationAmount, $campaignId) || !$campUpdate->execute()) {
                     throw new RuntimeException('Unable to update campaign total: ' . ($campUpdate ? $campUpdate->error : $db->error));
@@ -210,13 +298,13 @@ function processTransactionVerification(
             }
             $profUpdate->close();
 
-            $donorFirst = explode(' ', (string) $txn['donor_name'])[0];
-            $campaignName = !empty($txn['campaign_title']) ? (string) $txn['campaign_title'] : 'our fundraising campaign';
-            $newRaised = (float) ($txn['raised_amount'] ?? 0) + $donationAmount;
-            $targetAmount = (float) ($txn['target_amount'] ?? 0);
+            $donorFirst = explode(' ', (string) $currentTxn['donor_name'])[0];
+            $campaignName = !empty($currentTxn['campaign_title']) ? (string) $currentTxn['campaign_title'] : 'our fundraising campaign';
+            $newRaised = (float) ($currentTxn['raised_amount'] ?? 0) + $donationAmount;
+            $targetAmount = (float) ($currentTxn['target_amount'] ?? 0);
             $newPercent = $targetAmount > 0 ? round(($newRaised / $targetAmount) * 100, 1) : 0;
 
-            if (!empty($txn['campaign_id']) && !empty($txn['campaign_title'])) {
+            if (!empty($currentTxn['campaign_id']) && !empty($currentTxn['campaign_title'])) {
                 $notificationMessage = "Dear {$donorFirst}, your donation of " . formatCurrency($donationAmount)
                     . " to \"{$campaignName}\" has been verified and recorded. "
                     . "Thanks to supporters like you, this campaign has now reached {$newPercent}% of its fundraising goal. "
@@ -233,9 +321,27 @@ function processTransactionVerification(
             $flashMessage = 'Transaction has been rejected.';
         }
 
-        $historyNotes = $action === 'rejected'
-            ? 'Rejection reason: ' . $rejectionReason
-            : ($staffNotes !== '' ? $staffNotes : 'Transaction verified');
+        $criterionLabels = [
+            'amount_match' => 'amount match',
+            'ref_code_valid' => 'reference code',
+            'donor_info' => 'donor information',
+            'txn_date_valid' => 'transaction date',
+            'channel_match' => 'payment channel',
+        ];
+        $reviewedNote = [];
+        $validationNote = [];
+        foreach ($criterionLabels as $key => $label) {
+            $reviewedNote[] = $label . '=' . ($reviewedCriteria[$key] ? 'reviewed' : 'not reviewed');
+            $validationNote[] = $label . '=' . ($validation[$key] ? 'passed' : 'failed');
+        }
+        $historyNotes = 'Checklist: ' . implode(', ', $reviewedNote)
+            . "\nDatabase checks: " . implode(', ', $validationNote);
+        if ($staffNotes !== '') {
+            $historyNotes .= "\nStaff notes: " . $staffNotes;
+        }
+        if ($action === 'rejected') {
+            $historyNotes .= "\nRejection reason: " . $rejectionReason;
+        }
         $historyInsert = $db->prepare(
             'INSERT INTO verification_history (transaction_id, action, performed_by, old_status, new_status, notes)
              VALUES (?, ?, ?, ?, ?, ?)'
@@ -263,17 +369,17 @@ function processTransactionVerification(
 
         $flashType = $action === 'verified' ? 'success' : 'warning';
         if ($action === 'verified') {
-            if (!empty($txn['donor_email'])) {
-                $safeCampaignTitle = !empty($txn['campaign_title']) ? (string) $txn['campaign_title'] : 'General Donation';
-                $safeRefCode = !empty($txn['reference_code']) ? (string) $txn['reference_code'] : (string) $transactionId;
+            if (!empty($currentTxn['donor_email'])) {
+                $safeCampaignTitle = !empty($currentTxn['campaign_title']) ? (string) $currentTxn['campaign_title'] : 'General Donation';
+                $safeRefCode = !empty($currentTxn['reference_code']) ? (string) $currentTxn['reference_code'] : (string) $transactionId;
 
-                if (!empty($txn['campaign_id'])) {
-                    generateImpactSummary($db, $donorId, (int) $txn['campaign_id'], $donationAmount);
+                if (!empty($currentTxn['campaign_id'])) {
+                    generateImpactSummary($db, $donorId, (int) $currentTxn['campaign_id'], $donationAmount);
                 }
 
                 $emailSent = sendThankYouEmail(
-                    (string) $txn['donor_email'],
-                    (string) $txn['donor_name'],
+                    (string) $currentTxn['donor_email'],
+                    (string) $currentTxn['donor_name'],
                     $donationAmount,
                     $safeCampaignTitle,
                     $safeRefCode,

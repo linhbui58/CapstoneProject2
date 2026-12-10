@@ -32,8 +32,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $rejectionReason = is_string($_POST['rejection_reason'] ?? null) ? trim($_POST['rejection_reason']) : '';
     $managerNote = is_string($_POST['manager_note'] ?? null) ? trim($_POST['manager_note']) : '';
     $staffNotes = $managerNote !== '' ? 'Manager review: ' . $managerNote : 'Verified by Manager after risk review';
+    $checklist = is_array($_POST['checklist'] ?? null) ? $_POST['checklist'] : [];
 
-    $result = processTransactionVerification($db, $txn, $uid, $action, $rejectionReason, $staffNotes);
+    $result = processTransactionVerification($db, $txn, $uid, $action, $rejectionReason, $staffNotes, $checklist);
     setFlash($result['flash_type'], $result['message']);
     redirect(SITE_URL . '/manager/flagged_transactions.php?id=' . $postId);
 }
@@ -174,6 +175,21 @@ if ($detailId > 0) {
                         <form method="POST">
                             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
                             <input type="hidden" name="transaction_id" value="<?= (int) $txn['id'] ?>">
+                            <fieldset class="mb-3">
+                                <legend class="form-label small fw-semibold">Review all five criteria before approving</legend>
+                                <?php foreach ([
+                                    'amount_match' => 'Donation amount matches transferred amount',
+                                    'ref_code_valid' => 'Reference code is valid and not duplicated',
+                                    'donor_info' => 'Donor information has been reviewed',
+                                    'txn_date_valid' => 'Transaction date is valid',
+                                    'channel_match' => 'Payment channel matches recorded payment information',
+                                ] as $key => $label): ?>
+                                    <label class="form-check small mb-1">
+                                        <input class="form-check-input" type="checkbox" name="checklist[<?= $key ?>]" value="1">
+                                        <span class="form-check-label"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></span>
+                                    </label>
+                                <?php endforeach; ?>
+                            </fieldset>
                             <div class="mb-3">
                                 <label class="form-label small fw-semibold" for="manager_note">Manager Audit Note (optional for Verify)</label>
                                 <input class="form-control form-control-sm" id="manager_note" name="manager_note" maxlength="500"

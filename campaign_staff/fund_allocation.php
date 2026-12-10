@@ -9,6 +9,9 @@ $db  = getApplicationDB();
 $uid = $user['id'];
 $filter_campaign = (int)($_GET['campaign_id'] ?? 0);
 $errors = [];
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
 // ── Upload helper ────────────────────────────────────────
 function uploadEvidence(array $file): ?string
@@ -60,42 +63,56 @@ function uploadEvidence(array $file): ?string
 
 // ── Handle POST ──────────────────────────────────────────
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        setFlash('danger', 'Invalid security token. Refresh the page and try again.');
+        redirect(SITE_URL . '/campaign_staff/fund_allocation.php?campaign_id=' . $filter_campaign);
+    }
+
     $action      = $_POST['action'] ?? 'create';
 
     // ── Update evidence on existing allocation ────────────
     if ($action === 'update_evidence') {
         $alloc_id      = (int)($_POST['alloc_id'] ?? 0);
         $evidence_note = trim($_POST['evidence_note'] ?? '');
+        $evidence_url = null;
         if (!$alloc_id) { $errors[] = 'Invalid allocation.'; }
 
         if (empty($errors)) {
             try {
-                $evidence_url = uploadEvidence($_FILES['evidence_file'] ?? ['error' => UPLOAD_ERR_NO_FILE]);
-
                 // Check ownership (must belong to a campaign this staff manages)
-                $check = $db->query("SELECT id, evidence_url FROM fund_allocations WHERE id=$alloc_id LIMIT 1");
+                $checkStmt = $db->prepare('SELECT id, evidence_url FROM fund_allocations WHERE id = ? LIMIT 1');
+                if (!$checkStmt || !$checkStmt->bind_param('i', $alloc_id) || !$checkStmt->execute()) {
+                    throw new RuntimeException('Unable to load allocation: ' . ($checkStmt ? $checkStmt->error : $db->error));
+                }
+                $check = $checkStmt->get_result();
                 $row   = $check ? $check->fetch_assoc() : null;
+                $checkStmt->close();
                 if (!$row) { $errors[] = 'Allocation not found.'; }
 
                 if (empty($errors)) {
-                    // Delete old file if replacing
+                    $evidence_url = uploadEvidence($_FILES['evidence_file'] ?? ['error' => UPLOAD_ERR_NO_FILE]);
+                    $update = $db->prepare('UPDATE fund_allocations SET evidence_url = COALESCE(?, evidence_url), evidence_note = ? WHERE id = ?');
+                    if (!$update || !$update->bind_param('ssi', $evidence_url, $evidence_note, $alloc_id) || !$update->execute()) {
+                        throw new RuntimeException('Unable to update allocation evidence: ' . ($update ? $update->error : $db->error));
+                    }
+                    $update->close();
                     if ($evidence_url && !empty($row['evidence_url'])) {
                         $oldPath = dirname(__DIR__) . '/' . $row['evidence_url'];
-                        if (file_exists($oldPath)) @unlink($oldPath);
+                        if (is_file($oldPath) && !unlink($oldPath)) {
+                            error_log('Unable to remove replaced allocation evidence: ' . $oldPath);
+                        }
                     }
-
-                    $urlToSave   = $evidence_url ?? $row['evidence_url'];
-                    $noteSafe    = $db->real_escape_string($evidence_note);
-                    $urlSafe     = $db->real_escape_string($urlToSave ?? '');
-
-                    $db->query("UPDATE fund_allocations
-                                SET evidence_url  = " . ($urlSafe ? "'$urlSafe'" : 'evidence_url') . ",
-                                    evidence_note = '$noteSafe'
-                                WHERE id = $alloc_id");
                     setFlash('success', 'Evidence updated successfully.');
                     redirect(SITE_URL . '/campaign_staff/fund_allocation.php?campaign_id=' . $filter_campaign);
                 }
             } catch (RuntimeException $e) {
+                if ($evidence_url !== null) {
+                    $uploadedPath = dirname(__DIR__) . '/' . $evidence_url;
+                    if (is_file($uploadedPath) && !unlink($uploadedPath)) {
+                        error_log('Unable to remove uncommitted allocation evidence: ' . $uploadedPath);
+                    }
+                }
                 $errors[] = $e->getMessage();
             }
         }
@@ -134,17 +151,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (empty($errors)) {
-            $pe   = $db->real_escape_string($purpose);
-            $de   = $db->real_escape_string($description);
-            $se   = $db->real_escape_string($status);
-            $ne   = $db->real_escape_string($evidence_note);
-            $ue   = $db->real_escape_string($evidence_url ?? '');
-            $db->query("INSERT INTO fund_allocations
-                            (campaign_id, amount, purpose, description, allocated_by, allocation_date, status, evidence_url, evidence_note)
-                        VALUES
-                            ($campaign_id, $amount, '$pe', '$de', $uid, '$allocation_date', '$se',
-                             " . ($ue ? "'$ue'" : 'NULL') . ",
-                             " . ($ne ? "'$ne'" : 'NULL') . ")");
+            $insert = $db->prepare('
+                INSERT INTO fund_allocations
+                    (campaign_id, amount, purpose, description, allocated_by, allocation_date, status, evidence_url, evidence_note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ');
+            if (!$insert || !$insert->bind_param(
+                'idssissss',
+                $campaign_id,
+                $amount,
+                $purpose,
+                $description,
+                $uid,
+                $allocation_date,
+                $status,
+                $evidence_url,
+                $evidence_note
+            ) || !$insert->execute()) {
+                throw new RuntimeException('Unable to save fund allocation: ' . ($insert ? $insert->error : $db->error));
+            }
+            $insert->close();
             setFlash('success', 'Fund allocation recorded!');
             redirect(SITE_URL . '/campaign_staff/fund_allocation.php?campaign_id=' . $campaign_id);
         }
@@ -234,6 +260,7 @@ $status_styles = [
     <!-- New allocation form -->
     <form method="POST" enctype="multipart/form-data"
           style="background:white;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="action" value="create">
         <div style="padding:13px 18px;border-bottom:1px solid #f1f5f9;background:linear-gradient(135deg,#fffbeb,#fef9c3);display:flex;align-items:center;gap:8px;">
             <i class="bi bi-plus-circle-fill" style="color:#d97706;font-size:.88rem;"></i>
@@ -498,6 +525,7 @@ $status_styles = [
         </div>
 
         <form method="POST" enctype="multipart/form-data" id="evidenceModalForm">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" value="update_evidence">
             <input type="hidden" name="alloc_id" id="modalAllocId" value="">
             <?php if ($filter_campaign): ?>

@@ -80,7 +80,7 @@ C:\xampp\htdocs\CapstoneProject2
 
 1. Open phpMyAdmin at `http://localhost/phpmyadmin`.
 2. For a fresh installation, import `database/full_setup.sql` into the database it creates (`vcf_donation`). For an existing installation, select the database configured by `DB_NAME` in your local `config/db.php` before importing a dump or migration.
-3. Do not import `database/seed_data.sql` into a database containing data; it clears and repopulates several tables.
+3. `database/seed_data.sql` is optional demo data and stops if existing users, campaigns, or financial records are present. It never clears application data.
 
 Donation creation, status checks, and finance verification use the application's existing database connection from `config/db.php`. On InfinityFree, create `config/vietqr.php` on the server (next to `db.php`) with the following contents, replacing the example values with the fund account details. This file is excluded from Git and deployment uploads so it remains private and is not overwritten:
 
@@ -141,7 +141,7 @@ Managers and finance staff can use the **Campaign & Transparency Copilot** to as
 
 ### Donor Wall, Impact Map, and Impact Reports
 
-Existing installations should import `database/migrations/20261209_impact_recognition_map.sql` to add donor public-recognition controls and optional campaign location fields. The Donor Wall only shows donors who opt in and hides anonymous contributions. The Impact Map plots only campaigns with coordinates stored in the database; it never invents locations. The manager Campaign Impact Report combines verified donations, allocations, disbursements, and published activity updates and can be printed or saved as PDF from the browser.
+Existing installations should import `database/migrations/20261209_impact_recognition_map.sql` to add donor public-recognition controls and optional campaign location fields, followed by `database/migrations/20261210_campaign_schema_alignment.sql` to align the campaign status ENUM and ensure map columns exist. Review any deployment-specific status values before applying the ENUM migration. The Donor Wall only shows donors who opt in and hides anonymous contributions. The Impact Map plots only campaigns with a location name and valid coordinates stored in the database; it never invents locations. The manager Campaign Impact Report combines verified donations, allocations, disbursements, human-confirmed audit documents, and published activity updates and can be printed or saved as PDF from the browser.
 
 For existing installations, import `database/migrations/20261028_payos_payment_provider.sql` to add the provider marker used to distinguish new payOS donations from older SePay donations. New installations include this column in `database/full_setup.sql`. Old SePay IPN and bank-webhook endpoints remain for legacy records but are not used to start new bank-transfer donations.
 
@@ -174,7 +174,7 @@ Use the actual database script and configuration required by the repository. Do 
 
 For an existing installation, import `database/migrations/20261026_disbursement_requests.sql`, `database/migrations/20261027_campaign_updates.sql`, `database/migrations/20261028_campaign_update_images.sql`, and `database/migrations/20261028_payos_payment_provider.sql` into the application's selected database using phpMyAdmin. These add disbursement/campaign update tables, ensure the campaign update image column exists, add evidence columns, and add the payOS provider marker. Import `database/migrations/20261028_sepay_webhook.sql` only if you continue using the separate SePay bank-account webhook for legacy donations. New installations get this schema from `database/full_setup.sql`.
 
-For existing installations, import `database/migrations/20261113_email_logs.sql` to enable thank-you email reporting and `database/migrations/20261113_sync_campaign_raised_amount.sql` to synchronize campaign totals with verified campaign-linked donations. `database/full_setup.sql` and `database/seed_data.sql` perform the same campaign-total synchronization for seeded installations, and `database/full_setup.sql` creates the email log table for new installations.
+For existing installations, import `database/migrations/20261113_email_logs.sql` to enable thank-you email reporting, `database/migrations/20261209_fund_audit_documents.sql` to enable document upload and human review, and `database/migrations/20261113_sync_campaign_raised_amount.sql` to synchronize campaign totals with verified campaign-linked donations. `database/full_setup.sql` and `database/seed_data.sql` include demo-data loading only for empty databases and stop rather than deleting existing records. `database/full_setup.sql` creates the email log and audit document tables for new installations.
 
 Keep the `.htaccess` files in `assets/uploads/` and `assets/images/campaigns/` when deploying. They use Apache 2.4 authorization rules to block direct requests for executable script extensions while still allowing uploaded images and evidence to be served.
 
