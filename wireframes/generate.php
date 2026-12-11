@@ -91,8 +91,8 @@ foreach($roles as $role => [$label, $email, $bg, $color]) {
 echo '</div>';
 
 echo '<div class="card">';
-echo '<h2>📸 Method 2 — Screenshot Tool (Giống 100%)</h2>';
-echo '<p>1. Đăng nhập vào từng role<br>2. Mở từng trang bên trên<br>3. Nhấn <strong>F12 → Ctrl+Shift+P → "Capture full size screenshot"</strong><br>4. Import PNG vào Figma</p>';
+echo '<h2>📸 Method 2 — Screenshot Tool (Pixel-Accurate)</h2>';
+echo '<p>1. Sign in to each role<br>2. Open each page listed above<br>3. Press <strong>F12 → Ctrl+Shift+P → "Capture full size screenshot"</strong><br>4. Import the PNG into Figma</p>';
 echo '<div class="grid">';
 foreach($url_map as $name => $url) {
     $page_label = ucwords(str_replace('-', ' ', $name));

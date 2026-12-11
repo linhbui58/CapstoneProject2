@@ -253,9 +253,9 @@ try {
     }
     $historyInsert->close();
 
-    $notificationTitle = 'Đã nhận được chuyển khoản';
-    $notificationMessage = 'Quỹ đã nhận được khoản chuyển ' . number_format($incomingAmount, 0, '.', ',')
-        . ' VND của bạn. Giao dịch đang chờ nhân viên tài chính xác nhận.';
+    $notificationTitle = 'Bank transfer received';
+    $notificationMessage = 'We received your transfer of ' . number_format($incomingAmount, 0, '.', ',')
+        . ' VND. The transaction is awaiting Finance Staff verification.';
     $notificationType = 'system';
     $notificationInsert = $db->prepare(
         'INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)'

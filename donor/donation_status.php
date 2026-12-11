@@ -127,9 +127,9 @@ try {
                     }
                     $historyInsert->close();
 
-                    $notificationTitle = 'Đã nhận được thanh toán';
-                    $notificationMessage = 'payOS xác nhận quỹ đã nhận ' . number_format($actualAmount, 0, '.', ',')
-                        . ' VND. Khoản quyên góp đang chờ nhân viên tài chính xác nhận.';
+                    $notificationTitle = 'Payment received';
+                    $notificationMessage = 'payOS confirmed receipt of ' . number_format($actualAmount, 0, '.', ',')
+                        . ' VND. Your donation is awaiting Finance Staff verification.';
                     $notificationType = 'system';
                     $notificationInsert = $db->prepare(
                         'INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)'

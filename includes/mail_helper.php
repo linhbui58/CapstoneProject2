@@ -79,32 +79,32 @@ function sendThankYouEmail($toEmail, $toName, $amount, $campaignTitle, $transact
         $mail->setFrom($mail->Username, 'VinaCapital Foundation');
         $mail->addAddress($email, (string)$toName);
         $mail->isHTML(true);
-        $mail->Subject = 'Xác nhận quyên góp thành công - Cảm ơn bạn!';
+        $mail->Subject = 'Donation confirmation - Thank you!';
 
         $safeName = htmlspecialchars((string)$toName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $safeCode = htmlspecialchars((string)$transactionCode, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $safeCampaign = htmlspecialchars((string)$campaignTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $formattedAmount = number_format((float)$amount, 0, ',', '.') . ' VNĐ';
+        $formattedAmount = number_format((float)$amount, 0, '.', ',') . ' VND';
         $campaignText = $safeCampaign !== ''
-            ? "vào chiến dịch <strong>$safeCampaign</strong>"
-            : 'cho quỹ của chúng tôi';
+            ? "to the <strong>$safeCampaign</strong> campaign"
+            : 'to our fund';
 
         $mail->Body = "
             <div style='font-family: Arial, sans-serif; line-height: 1.6; color: #333;'>
-                <h2 style='color: #d9534f;'>Cảm ơn tấm lòng vàng của bạn!</h2>
-                <p>Kính gửi <strong>$safeName</strong>,</p>
-                <p>VinaCapital Foundation xin chân thành cảm ơn bạn đã quyên góp số tiền <strong>$formattedAmount</strong> $campaignText.</p>
+                <h2 style='color: #d9534f;'>Thank you for your generosity!</h2>
+                <p>Dear <strong>$safeName</strong>,</p>
+                <p>VinaCapital Foundation sincerely thanks you for donating <strong>$formattedAmount</strong> $campaignText.</p>
                 <div style='background-color: #f9f9f9; padding: 15px; border-left: 4px solid #5cb85c; margin: 20px 0;'>
-                    <h3 style='margin-top: 0;'>Chi tiết biên lai điện tử:</h3>
+                    <h3 style='margin-top: 0;'>Electronic Receipt Details</h3>
                     <ul style='list-style: none; padding: 0;'>
-                        <li><strong>Mã giao dịch:</strong> $safeCode</li>
-                        <li><strong>Số tiền:</strong> $formattedAmount</li>
-                        <li><strong>Ngày xác nhận:</strong> " . date('d/m/Y H:i:s') . "</li>
+                        <li><strong>Transaction code:</strong> $safeCode</li>
+                        <li><strong>Amount:</strong> $formattedAmount</li>
+                        <li><strong>Confirmation date:</strong> " . date('Y-m-d H:i:s') . "</li>
                     </ul>
                 </div>
-                <p>Sự đóng góp của bạn mang ý nghĩa rất lớn và sẽ giúp tạo ra những thay đổi tích cực cho cộng đồng.</p>
+                <p>Your contribution makes a meaningful difference and helps create positive change in the community.</p>
                 <br>
-                <p>Trân trọng,<br><strong>Đội ngũ VinaCapital Foundation</strong></p>
+                <p>Best regards,<br><strong>VinaCapital Foundation Team</strong></p>
             </div>
         ";
 
@@ -112,7 +112,7 @@ function sendThankYouEmail($toEmail, $toName, $amount, $campaignTitle, $transact
         logEmail($donorId, $transactionId, $email, 'thank_you', 'sent');
         return true;
     } catch (Throwable $e) {
-        error_log('Lỗi gửi email tri ân: ' . $e->getMessage());
+        error_log('Unable to send thank-you email: ' . $e->getMessage());
         $detail = $e->getMessage();
         if ($mail instanceof PHPMailer && $mail->ErrorInfo !== '') {
             error_log('PHPMailer: ' . $mail->ErrorInfo);

@@ -337,7 +337,7 @@ $approved_count= (int)$db->query("SELECT COUNT(*) as c FROM disbursement_request
             <!-- Beneficiary (full width) -->
             <div style="margin-bottom:16px;">
                 <label style="display:block;font-size:.72rem;font-weight:700;color:#374151;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">
-                    <i class="bi bi-building" style="color:#1447c0;font-size:.72rem;"></i> Beneficiary (Đơn vị thụ hưởng) <span style="color:#ef4444;">*</span>
+                    <i class="bi bi-building" style="color:#1447c0;font-size:.72rem;"></i> Beneficiary <span style="color:#ef4444;">*</span>
                 </label>
                 <input type="text" name="beneficiary"
                        style="width:100%;height:42px;padding:0 13px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:.84rem;color:#0f172a;outline:none;transition:all .15s;"
@@ -362,7 +362,7 @@ $approved_count= (int)$db->query("SELECT COUNT(*) as c FROM disbursement_request
             <!-- Justification -->
             <div style="margin-bottom:20px;">
                 <label style="display:block;font-size:.72rem;font-weight:700;color:#374151;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">
-                    Justification (Lý do đề xuất)
+                    Justification
                 </label>
                 <textarea name="justification" rows="2"
                           style="width:100%;padding:10px 13px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:.83rem;color:#0f172a;outline:none;resize:none;line-height:1.55;transition:all .15s;"

@@ -166,9 +166,9 @@ try {
     }
     $historyInsert->close();
 
-    $notificationTitle = 'Đã nhận được thanh toán';
-    $notificationMessage = 'SePay đã xác nhận quỹ nhận được ' . number_format($amountReceived, 0, '.', ',')
-        . ' VND. Khoản quyên góp đang chờ nhân viên tài chính xác nhận.';
+    $notificationTitle = 'Payment received';
+    $notificationMessage = 'SePay confirmed receipt of ' . number_format($amountReceived, 0, '.', ',')
+        . ' VND. Your donation is awaiting Finance Staff verification.';
     $notificationType = 'system';
     $notificationInsert = $db->prepare(
         'INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)'

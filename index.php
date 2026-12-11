@@ -54,7 +54,7 @@ a { text-decoration: none; color: inherit; }
     max-width: 1200px;
     margin: 0 auto;
     padding: 0 40px;
-    position: relative; /* Giữ menu giữa chuẩn vị trí */
+    position: relative; /* Keep the centered navigation correctly positioned. */
 }
 .nav-logo {
     display: flex;
@@ -77,7 +77,7 @@ a { text-decoration: none; color: inherit; }
     gap: 2px;
     position: absolute;
     left: 50%;
-    transform: translateX(-50%); /* Căn giữa hoàn hảo, không đẩy 2 cột bên */
+    transform: translateX(-50%); /* Center precisely without shifting either side column. */
 }
 .nav-link-item {
     font-size: .84rem;
@@ -788,7 +788,7 @@ a { text-decoration: none; color: inherit; }
 }
 .foot-top-grid {
     display: grid;
-    /* Phân bổ lại tỷ lệ đẹp hơn, tránh bị ép dẹp dí lúc thu hẹp */
+    /* Rebalance proportions to prevent compression at narrower widths. */
     grid-template-columns: 2fr 1fr 1fr 1.5fr;
     gap: clamp(24px, 4vw, 48px);
     padding-bottom: 48px;
@@ -910,7 +910,7 @@ a { text-decoration: none; color: inherit; }
     .pub-nav-in {
         padding: 10px clamp(18px, 3vw, 40px);
     }
-    .nav-links-center { display: none; /* Ẩn menu giữa ở iPad để logo và nút có không gian */ }
+    .nav-links-center { display: none; /* Hide centered navigation on iPad to give the logo and buttons more room. */ }
     .foot-top-grid { grid-template-columns: repeat(2, 1fr); gap: 40px; }
 }
 @media (max-width: 1024px) {
@@ -922,7 +922,7 @@ a { text-decoration: none; color: inherit; }
     .how-grid::before { display: none; }
 }
 @media (max-width: 860px) {
-    /* Đập Footer Stats xuống 2 dòng sớm hơn để "365.1M VND" không bị méo/bị tràn */
+    /* Wrap footer stats earlier so values do not become distorted or overflow. */
     .foot-stats-row { grid-template-columns: repeat(2, 1fr); row-gap: 20px; border-bottom: none; }
     .fstat-item:nth-child(2) { border-right: none; }
 }
@@ -1423,17 +1423,17 @@ a { text-decoration: none; color: inherit; }
     <button id="vcf-chat-toggle" type="button" aria-label="Open chat assistant" aria-expanded="false"><i class="bi bi-chat-dots-fill"></i></button>
     <section id="vcf-chat-panel" aria-label="Public chat assistant" hidden>
         <div class="vcf-chat-head">
-            <div><div class="vcf-chat-title">VCF Assistant · Trợ lý VCF</div><div class="vcf-chat-subtitle">Public campaign information · Thông tin chiến dịch công khai</div></div>
+            <div><div class="vcf-chat-title">VCF Assistant</div><div class="vcf-chat-subtitle">Public campaign information</div></div>
             <button class="vcf-chat-close" type="button" aria-label="Close chat">&times;</button>
         </div>
         <div id="vcf-chat-messages" role="log" aria-live="polite"></div>
         <div class="vcf-chat-suggestions">
-            <button type="button" data-chat-prompt="List active campaigns / Liệt kê các chiến dịch đang hoạt động">Active campaigns / Chiến dịch đang hoạt động</button>
-            <button type="button" data-chat-prompt="How much has been raised? / Tổng số tiền quyên góp là bao nhiêu?">Donation totals / Tổng quyên góp</button>
-            <button type="button" data-chat-prompt="Show completed campaigns / Cho tôi xem các chiến dịch đã hoàn thành">Completed campaigns / Chiến dịch đã hoàn thành</button>
+            <button type="button" data-chat-prompt="List active campaigns">Active campaigns</button>
+            <button type="button" data-chat-prompt="How much has been raised?">Donation totals</button>
+            <button type="button" data-chat-prompt="Show completed campaigns">Completed campaigns</button>
         </div>
         <form class="vcf-chat-form">
-            <input id="vcf-chat-input" type="text" maxlength="1000" placeholder="Ask in English or Vietnamese / Hỏi bằng tiếng Việt hoặc tiếng Anh" autocomplete="off" required>
+            <input id="vcf-chat-input" type="text" maxlength="1000" placeholder="Ask about campaigns and verified donations" autocomplete="off" required>
             <button id="vcf-chat-send" type="submit" aria-label="Send message"><i class="bi bi-send-fill"></i></button>
         </form>
     </section>
@@ -1474,7 +1474,7 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
             if (item && ['assistant', 'user'].includes(item.role) && typeof item.text === 'string') add(item.role, item.text, false);
         });
     } catch (error) {}
-    if (!history.length) add('assistant', 'Hello! Ask about public campaigns and verified donation totals. / Xin chào! Hãy hỏi về các chiến dịch công khai và tổng quyên góp đã xác minh.');
+    if (!history.length) add('assistant', 'Hello! Ask about public campaigns and verified donation totals.');
     function open(value) {
         panel.hidden = !value;
         toggle.hidden = value;
@@ -1491,7 +1491,7 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
         send.disabled = true;
         const waiting = document.createElement('div');
         waiting.className = 'vcf-chat-message assistant';
-        waiting.textContent = 'Thinking… / Đang trả lời…';
+        waiting.textContent = 'Thinking…';
         messages.appendChild(waiting);
         try {
             const response = await fetch('<?= htmlspecialchars(SITE_URL . '/api/chat_assistant.php', ENT_QUOTES, 'UTF-8') ?>', {
@@ -1501,10 +1501,10 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
             });
             const result = await response.json();
             waiting.remove();
-            add('assistant', result.answer || result.error || 'Please try again later. / Vui lòng thử lại sau.');
+            add('assistant', result.answer || result.error || 'Please try again later.');
         } catch (error) {
             waiting.remove();
-            add('assistant', 'The assistant is unavailable right now. / Trợ lý hiện không khả dụng.');
+            add('assistant', 'The assistant is unavailable right now.');
         } finally {
             send.disabled = false;
             input.focus();
