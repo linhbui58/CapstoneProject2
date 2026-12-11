@@ -94,7 +94,7 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
     const form = root.querySelector('.vcf-chat-form');
     const input = root.querySelector('#vcf-chat-input');
     const send = root.querySelector('#vcf-chat-send');
-    const storageKey = 'vcf-public-chat-history-v1';
+    const storageKey = 'vcf-public-chat-history-v2';
     const csrfToken = <?= json_encode($chatCsrfToken, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const history = [];
 
@@ -121,7 +121,7 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
         }
     } catch (error) {}
     if (history.length === 0) {
-        addMessage('assistant', 'Hello! Ask about public campaigns and verified donation totals.');
+        addMessage('assistant', 'Hello! I can help with public campaign details, verified donation totals, and the donation and verification process.');
     }
     function setOpen(open) {
         panel.hidden = !open;
@@ -143,17 +143,24 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
         messages.appendChild(waiting);
         messages.scrollTop = messages.scrollHeight;
         try {
-            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/api/chat_assistant.php', ENT_QUOTES, 'UTF-8') ?>', {
+            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/chat_assistant.php', ENT_QUOTES, 'UTF-8') ?>', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: question, csrf_token: csrfToken })
             });
-            const result = await response.json();
+            let result;
+            try {
+                result = await response.json();
+            } catch (error) {
+                waiting.remove();
+                addMessage('assistant', 'The assistant returned an unexpected response (HTTP ' + response.status + '). Please try again later.');
+                return;
+            }
             waiting.remove();
-            addMessage('assistant', result.answer || result.error || 'Please try again later.');
+            addMessage('assistant', result.answer || result.error || 'The assistant could not answer that request. Please try again.');
         } catch (error) {
             waiting.remove();
-            addMessage('assistant', 'The assistant is unavailable right now.');
+            addMessage('assistant', 'Could not connect to the assistant service. Check your connection and try again.');
         } finally {
             send.disabled = false;
             input.focus();

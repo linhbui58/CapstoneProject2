@@ -87,6 +87,15 @@ $recentRequests[] = $now;
 $_SESSION['public_chat_requests'] = $recentRequests;
 session_write_close();
 
+$normalizedMessage = strtolower(trim((string) preg_replace('/[^a-z0-9\s]/i', ' ', $message)));
+$normalizedMessage = preg_replace('/\s+/', ' ', $normalizedMessage);
+if (preg_match('/\b(what can you do|what do you do|how can you help|what can i ask|your capabilities)\b/', $normalizedMessage)) {
+    chatRespond(200, [
+        'answer' => 'I can summarize public active and completed campaigns, verified donation totals, campaign progress toward targets, deadlines, and locations. I can also explain how to donate and how transaction verification works. I cannot access or disclose personal donor information.',
+        'fallback' => true,
+    ]);
+}
+
 try {
     $db = getApplicationDB();
     $totalsResult = $db->query("

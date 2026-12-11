@@ -1454,7 +1454,7 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
     const input = root.querySelector('#vcf-chat-input');
     const send = root.querySelector('#vcf-chat-send');
     const history = [];
-    const key = 'vcf-public-chat-history-v1';
+    const key = 'vcf-public-chat-history-v2';
     const csrfToken = <?= json_encode($chatCsrfToken, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     function save() {
         try { sessionStorage.setItem(key, JSON.stringify(history.slice(-12))); } catch (error) {}
@@ -1474,7 +1474,7 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
             if (item && ['assistant', 'user'].includes(item.role) && typeof item.text === 'string') add(item.role, item.text, false);
         });
     } catch (error) {}
-    if (!history.length) add('assistant', 'Hello! Ask about public campaigns and verified donation totals.');
+    if (!history.length) add('assistant', 'Hello! I can help with public campaign details, verified donation totals, and the donation and verification process.');
     function open(value) {
         panel.hidden = !value;
         toggle.hidden = value;
@@ -1494,17 +1494,24 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
         waiting.textContent = 'Thinking…';
         messages.appendChild(waiting);
         try {
-            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/api/chat_assistant.php', ENT_QUOTES, 'UTF-8') ?>', {
+            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/chat_assistant.php', ENT_QUOTES, 'UTF-8') ?>', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: question, csrf_token: csrfToken })
             });
-            const result = await response.json();
+            let result;
+            try {
+                result = await response.json();
+            } catch (error) {
+                waiting.remove();
+                add('assistant', 'The assistant returned an unexpected response (HTTP ' + response.status + '). Please try again later.');
+                return;
+            }
             waiting.remove();
-            add('assistant', result.answer || result.error || 'Please try again later.');
+            add('assistant', result.answer || result.error || 'The assistant could not answer that request. Please try again.');
         } catch (error) {
             waiting.remove();
-            add('assistant', 'The assistant is unavailable right now.');
+            add('assistant', 'Could not connect to the assistant service. Check your connection and try again.');
         } finally {
             send.disabled = false;
             input.focus();
