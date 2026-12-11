@@ -118,11 +118,20 @@ $campaignOptions = $db->query("SELECT id,title,status FROM campaigns ORDER BY ti
     markers.forEach(function(m){
         const marker=L.marker([m.latitude,m.longitude]).addTo(layer);
         const pct=m.target>0?Math.round((m.raised/m.target)*1000)/10:0;
-        marker.bindPopup('<strong>'+L.Util.escapeHTML(m.title)+'</strong><br>'+
-            L.Util.escapeHTML(m.location)+'<br>'+
-            'Status: '+L.Util.escapeHTML(m.status)+'<br>'+
-            'Raised: '+new Intl.NumberFormat('vi-VN').format(m.raised)+' VND ('+pct+'%)<br>'+
-            'Activity updates: '+m.updates);
+        const popup=document.createElement('div');
+        const title=document.createElement('strong');
+        title.textContent=m.title;
+        popup.appendChild(title);
+        [
+            m.location,
+            'Status: '+m.status,
+            'Raised: '+new Intl.NumberFormat('vi-VN').format(m.raised)+' VND ('+pct+'%)',
+            'Activity updates: '+m.updates
+        ].forEach(function(text){
+            popup.appendChild(document.createElement('br'));
+            popup.appendChild(document.createTextNode(text));
+        });
+        marker.bindPopup(popup);
         items.set(m.id,marker);
     });
     if(markers.length){leaflet.fitBounds(layer.getBounds().pad(0.25));}else{leaflet.setView([16.047079,108.206230],5);}
