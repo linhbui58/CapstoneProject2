@@ -428,7 +428,7 @@ body {
     <div class="feat-grid">
         <?php
         $features = [
-            ['bi-shield-check-fill',  'Verified Donations',   'Every transaction reviewed by Finance Staff before recording'],
+            ['bi-shield-check',       'Verified Donations',   'Every transaction reviewed by Finance Staff before recording'],
             ['bi-search',             'Full Transparency',     'Track exactly how every VND is allocated and used'],
             ['bi-megaphone-fill',     'Campaign Management',   'Real campaigns with clear goals and transparent progress'],
             ['bi-bar-chart-line-fill','Live Analytics',        'Managers monitor fundraising performance in real time'],

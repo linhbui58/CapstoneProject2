@@ -362,7 +362,7 @@ $status_styles = [
     <!-- Info card -->
     <div style="background:linear-gradient(135deg,#fffbeb,#fef3c7);border:1px solid #fde68a;border-radius:14px;padding:16px 18px;">
         <div style="font-size:.76rem;font-weight:700;color:#854d0e;margin-bottom:10px;display:flex;align-items:center;gap:6px;">
-            <i class="bi bi-shield-check-fill" style="color:#d97706;"></i>Transparency Policy
+            <i class="bi bi-shield-check" style="color:#d97706;"></i>Transparency Policy
         </div>
         <?php foreach([
             ['bi-eye-fill',       'Disbursed allocations are visible to donors'],
@@ -498,7 +498,7 @@ $status_styles = [
     </div>
 
     <div style="padding:10px 18px;border-top:1px solid #f8fafc;background:#fafafa;display:flex;align-items:center;gap:8px;">
-        <i class="bi bi-shield-check-fill" style="color:#22c55e;font-size:.76rem;"></i>
+        <i class="bi bi-shield-check" style="color:#22c55e;font-size:.76rem;"></i>
         <span style="font-size:.72rem;color:#94a3b8;">
             <?= $allocations ? $allocations->num_rows : 0 ?> record<?= ($allocations && $allocations->num_rows != 1) ? 's' : '' ?>
             <?php if ($filter_campaign): ?> · Filtered by campaign<?php endif; ?>

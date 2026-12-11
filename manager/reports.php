@@ -5,6 +5,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
 requireRole('manager');
 
 $db = getApplicationDB();
+require_once dirname(__DIR__) . '/includes/kpi_helper.php';
+$coreKpis = computeDashboardKpis($db, null, null);
 
 // Use verified donation records as the source of truth for fundraising totals.
 $total_raised = (float)$db->query("SELECT COALESCE(SUM(amount),0) as t FROM donations WHERE status='verified'")->fetch_assoc()['t'];
@@ -81,14 +83,8 @@ $verification_turnaround = $db->query("
 
 $campaign_target_stats = $db->query("
     SELECT COUNT(*) as total,
-           COALESCE(SUM(CASE WHEN COALESCE(d.verified_raised,0) >= c.target_amount THEN 1 ELSE 0 END),0) as reached
+           COALESCE(SUM(CASE WHEN c.raised_amount >= c.target_amount THEN 1 ELSE 0 END),0) as reached
     FROM campaigns c
-    LEFT JOIN (
-        SELECT campaign_id, SUM(amount) as verified_raised
-        FROM donations
-        WHERE status='verified' AND campaign_id IS NOT NULL
-        GROUP BY campaign_id
-    ) d ON d.campaign_id=c.id
     WHERE c.status IN ('active','completed')
 ")->fetch_assoc();
 $total_camps_eval = (int)$campaign_target_stats['total'];
@@ -120,48 +116,66 @@ $allocation_status_summary = $allocation_status_summary ? implode(', ', $allocat
 $auditTableResult = $db->query("SHOW TABLES LIKE 'fund_audit_documents'");
 $auditTableExists = $auditTableResult instanceof mysqli_result && $auditTableResult->num_rows > 0;
 $allocationConfirmed = $auditTableExists
-    ? "EXISTS (SELECT 1 FROM fund_audit_documents fad WHERE fad.fund_allocation_id = fa.id AND fad.verification_status = 'confirmed')"
-    : '0';
+    ? "(EXISTS (SELECT 1 FROM fund_audit_documents fad WHERE fad.fund_allocation_id = fa.id AND fad.verification_status = 'confirmed') OR (fa.evidence_url IS NOT NULL AND TRIM(fa.evidence_url) <> ''))"
+    : "(fa.evidence_url IS NOT NULL AND TRIM(fa.evidence_url) <> '')";
 $disbursementConfirmed = $auditTableExists
-    ? "EXISTS (SELECT 1 FROM fund_audit_documents fad WHERE fad.disbursement_request_id = dr.id AND fad.verification_status = 'confirmed')"
-    : '0';
+    ? "(EXISTS (SELECT 1 FROM fund_audit_documents fad WHERE fad.disbursement_request_id = dr.id AND fad.verification_status = 'confirmed') OR (dr.evidence_url IS NOT NULL AND TRIM(dr.evidence_url) <> ''))"
+    : "(dr.evidence_url IS NOT NULL AND TRIM(dr.evidence_url) <> '')";
 
-// Each spending record is counted once, regardless of how many documents support it.
+$disbursementTableResult = $db->query("SHOW TABLES LIKE 'disbursement_requests'");
+$disbursementTableExists = $disbursementTableResult instanceof mysqli_result && $disbursementTableResult->num_rows > 0;
+$spentRecordUnion = "
+    SELECT fa.id, fa.amount, $allocationConfirmed AS has_confirmed_evidence
+    FROM fund_allocations fa
+    WHERE fa.status IN ('disbursed', 'completed')
+";
+if ($disbursementTableExists) {
+    $spentRecordUnion = "
+        SELECT dr.id, dr.amount, $disbursementConfirmed AS has_confirmed_evidence
+        FROM disbursement_requests dr
+        WHERE dr.status = 'disbursed'
+        UNION ALL
+        SELECT fa.id, fa.amount, $allocationConfirmed AS has_confirmed_evidence
+        FROM fund_allocations fa
+        WHERE fa.status IN ('disbursed', 'completed')
+          AND NOT EXISTS (
+              SELECT 1
+              FROM disbursement_requests dr
+              WHERE dr.status = 'disbursed'
+                AND dr.campaign_id = fa.campaign_id
+                AND dr.amount = fa.amount
+                AND dr.title = fa.purpose
+          )
+    ";
+}
+// Each disbursed request and any unmirrored allocation are counted once.
 $util = $db->query("
     SELECT COUNT(*) AS spent_cnt,
            COALESCE(SUM(amount), 0) AS spent_total,
            COALESCE(SUM(has_confirmed_evidence), 0) AS ev_cnt,
            COALESCE(SUM(CASE WHEN has_confirmed_evidence = 1 THEN amount ELSE 0 END), 0) AS ev_total
-    FROM (
-        SELECT fa.id, fa.amount, $allocationConfirmed AS has_confirmed_evidence
-        FROM fund_allocations fa
-        WHERE fa.status IN ('disbursed', 'completed')
-        UNION ALL
-        SELECT dr.id, dr.amount, $disbursementConfirmed AS has_confirmed_evidence
-        FROM disbursement_requests dr
-        WHERE dr.status = 'disbursed'
-    ) AS spent_records
+    FROM ({$spentRecordUnion}) AS spent_records
 ")->fetch_assoc();
-$util_spent_cnt = (int)$util['spent_cnt'];
 $util_spent_total = (float)$util['spent_total'];
-$util_ev_cnt = (int)$util['ev_cnt'];
 $util_ev_total = (float)$util['ev_total'];
-$util_evidence_rate = $util_spent_cnt > 0 ? round($util_ev_cnt / $util_spent_cnt * 100, 1) : 0;
-$util_rate = $campaign_verified_raised > 0
-    ? round($util_spent_total / $campaign_verified_raised * 100, 1)
-    : 0;
+$util_evidence_rate = $util_spent_total > 0 ? round($util_ev_total / $util_spent_total * 100, 1) : 0;
 $confirmedEvidenceDocuments = 0;
 if ($auditTableExists) {
+    $confirmedSpendRecord = "
+        EXISTS (SELECT 1 FROM fund_allocations fa
+                WHERE fa.id = fad.fund_allocation_id AND fa.status IN ('disbursed', 'completed'))
+    ";
+    if ($disbursementTableExists) {
+        $confirmedSpendRecord .= "
+            OR EXISTS (SELECT 1 FROM disbursement_requests dr
+                       WHERE dr.id = fad.disbursement_request_id AND dr.status = 'disbursed')
+        ";
+    }
     $confirmedEvidenceResult = $db->query("
         SELECT COUNT(DISTINCT fad.id) AS document_count
         FROM fund_audit_documents fad
         WHERE fad.verification_status = 'confirmed'
-          AND (
-              EXISTS (SELECT 1 FROM fund_allocations fa
-                      WHERE fa.id = fad.fund_allocation_id AND fa.status IN ('disbursed', 'completed'))
-              OR EXISTS (SELECT 1 FROM disbursement_requests dr
-                         WHERE dr.id = fad.disbursement_request_id AND dr.status = 'disbursed')
-          )
+          AND ({$confirmedSpendRecord})
     ");
     $confirmedEvidenceDocuments = (int) ($confirmedEvidenceResult->fetch_assoc()['document_count'] ?? 0);
 }
@@ -287,70 +301,80 @@ $campaign_status_styles = [
 
 <!-- ══ KPI CARDS ══════════════════════════════════════════════ -->
 <?php
-// KPI: recorded spent allocations and disbursements / verified campaign-linked donations.
-$fund_util_rate = $campaign_verified_raised > 0
-    ? round($util_spent_total / $campaign_verified_raised * 100, 1) : 0;
 $verification_h_val = $verification_turnaround !== null
     ? round((float) $verification_turnaround, 1)
     : null;
+$coreTarget = $coreKpis['kpis']['target_attainment'];
+$coreRetention = $coreKpis['kpis']['donor_retention'];
+$coreAvgDonation = $coreKpis['kpis']['avg_donation'];
+$coreTransparency = $coreKpis['kpis']['fund_transparency'];
+$coreAck = $coreKpis['kpis']['ack_turnaround'];
+$coreVerification = $coreKpis['kpis']['verification_turnaround'];
+$coreTargetValue = $coreTarget['available'] ? (float)$coreTarget['value'] : null;
+$coreRetentionValue = $coreRetention['available'] ? (float)$coreRetention['value'] : null;
+$coreAvgValue = $coreAvgDonation['available'] ? (float)$coreAvgDonation['value'] : null;
+$coreTransparencyValue = $coreTransparency['available'] ? (float)$coreTransparency['value'] : null;
+$coreVerificationValue = $coreVerification['available'] ? (float)$coreVerification['value'] : null;
 
 $kpi_cards = [
     [
         'icon'    => 'bi-trophy-fill',
-        'value'   => number_format($target_attainment, 1) . '%',
+        'value'   => $coreTargetValue === null ? 'Unavailable' : number_format($coreTargetValue, 1) . '%',
         'label'   => 'Campaign Target Attainment',
-        'sub'     => $reached_target . ' of ' . $total_camps_eval . ' active/completed campaigns; verified donations ÷ target',
+        'sub'     => $reached_target . ' of ' . $total_camps_eval . ' active/completed campaigns with raised_amount >= target_amount',
         'color'   => '#15803d',
         'bg'      => 'linear-gradient(135deg,#dcfce7,#f0fdf4)',
         'border'  => '#bbf7d0',
         'iconbg'  => '#15803d',
-        'trend'   => $target_attainment >= 50 ? 'good' : 'warn',
+        'trend'   => $coreTargetValue === null ? 'neutral' : ($coreTargetValue >= 50 ? 'good' : 'warn'),
     ],
     [
         'icon'    => 'bi-arrow-repeat',
-        'value'   => number_format($retention_rate, 1) . '%',
+        'value'   => $coreRetentionValue === null ? 'Unavailable' : number_format($coreRetentionValue, 1) . '%',
         'label'   => 'Donor Retention Rate',
         'sub'     => $repeat_donors . ' of ' . $total_donors . ' verified donors with >1 verified donation',
         'color'   => '#1447c0',
         'bg'      => 'linear-gradient(135deg,#dbeafe,#eff6ff)',
         'border'  => '#bfdbfe',
         'iconbg'  => '#1447c0',
-        'trend'   => $retention_rate >= 30 ? 'good' : 'warn',
+        'trend'   => $coreRetentionValue === null ? 'neutral' : ($coreRetentionValue >= 30 ? 'good' : 'warn'),
     ],
     [
-        'icon'    => 'bi-clock-history',
-        'value'   => $verification_h_val === null ? '—' : number_format($verification_h_val, 1) . 'h',
-        'label'   => 'Average Verification Turnaround',
-        'sub'     => 'Donation created_at → transaction verified_at; verified transactions',
+        'icon'    => 'bi-currency-exchange',
+        'value'   => $coreAvgValue === null ? 'Unavailable' : formatCurrency($coreAvgValue),
+        'label'   => 'Average Donation Value',
+        'sub'     => 'Verified donation amount ÷ verified donation count',
         'color'   => '#d97706',
         'bg'      => 'linear-gradient(135deg,#fef9c3,#fffbeb)',
         'border'  => '#fde68a',
         'iconbg'  => '#d97706',
-        'trend'   => $verification_h_val === null ? 'neutral' : ($verification_h_val <= 24 ? 'good' : 'warn'),
+        'trend'   => $coreAvgValue === null ? 'neutral' : 'good',
     ],
     [
         'icon'    => 'bi-envelope-check-fill',
-        'value'   => $acknowledgement_email_count > 0 && $ack_turnaround_hours !== null
-            ? number_format($ack_turnaround_hours, 1) . 'h'
-            : '—',
-        'label'   => 'Donor Acknowledgement Turnaround',
-        'sub'     => 'Verified at → sent thank-you email log; ' . number_format($acknowledgement_email_count) . ' successful emails',
+        'value'   => $coreVerificationValue === null ? 'Unavailable' : number_format($coreVerificationValue, 1) . 'h',
+        'label'   => 'Verification & Acknowledgement Turnaround',
+        'sub'     => 'Donation created → transaction verified; '
+            . ($coreKpis['email_available']
+                ? number_format((int)$coreKpis['ack_count']) . ' successful thank-you email logs'
+                    . ($coreAck['available'] ? ' (avg. ' . number_format((float)$coreAck['value'], 1) . 'h after verification)' : '')
+                : 'email_logs unavailable for acknowledgement cross-check'),
         'color'   => '#0f766e',
         'bg'      => 'linear-gradient(135deg,#ccfbf1,#f0fdfa)',
         'border'  => '#99f6e4',
         'iconbg'  => '#0f766e',
-        'trend'   => $ack_turnaround_hours === null ? 'neutral' : ($ack_turnaround_hours <= 24 ? 'good' : 'warn'),
+        'trend'   => $coreVerificationValue === null ? 'neutral' : ($coreVerificationValue <= 24 ? 'good' : 'warn'),
     ],
     [
         'icon'    => 'bi-pie-chart-fill',
-        'value'   => number_format($fund_util_rate, 1) . '%',
-        'label'   => 'Fund Utilization Rate',
-        'sub'     => formatCurrency($util_spent_total) . ' spent ÷ verified campaign-linked donations',
+        'value'   => $coreTransparencyValue === null ? 'Unavailable' : number_format($coreTransparencyValue, 1) . '%',
+        'label'   => 'Fund-Utilization Transparency Rate',
+        'sub'     => formatCurrency((float)$coreKpis['util_ev_total']) . ' with evidence ÷ ' . formatCurrency((float)$coreKpis['util_spent_total']) . ' disbursed',
         'color'   => '#7c3aed',
         'bg'      => 'linear-gradient(135deg,#ede9fe,#f5f3ff)',
         'border'  => '#ddd6fe',
         'iconbg'  => '#7c3aed',
-        'trend'   => $fund_util_rate > 0 ? 'good' : 'neutral',
+        'trend'   => $coreTransparencyValue !== null && $coreTransparencyValue >= 80 ? 'good' : ($coreTransparencyValue === null ? 'neutral' : 'warn'),
     ],
 ];
 ?>
@@ -481,14 +505,42 @@ $kpi_cards = [
                     <td>Average amount per verified donation</td>
                 </tr>
                 <tr>
+                    <td>ADV by donor type</td>
+                    <td>
+                        <?php
+                        $advTypeParts = [];
+                        foreach ($coreKpis['adv_by_donor_type'] as $donorType => $segment) {
+                            $average = $segment['average'] !== null ? formatCurrency((float)$segment['average']) : 'Unavailable';
+                            $advTypeParts[] = ucfirst($donorType) . ': ' . $average . ' (' . number_format((int)$segment['count']) . ' donations)';
+                        }
+                        echo htmlspecialchars($advTypeParts ? implode('; ', $advTypeParts) : 'Unavailable', ENT_QUOTES, 'UTF-8');
+                        ?>
+                    </td>
+                    <td>Grouped by <code>donor_profiles.donor_type</code>; individual and organization totals only—no personal fields</td>
+                </tr>
+                <tr>
+                    <td>ADV by channel</td>
+                    <td>
+                        <?php
+                        $advChannelParts = [];
+                        foreach ($coreKpis['adv_by_channel'] as $channel => $segment) {
+                            $average = $segment['average'] !== null ? formatCurrency((float)$segment['average']) : 'Unavailable';
+                            $advChannelParts[] = ucfirst(str_replace('_', ' ', $channel)) . ': ' . $average . ' (' . number_format((int)$segment['count']) . ' donations)';
+                        }
+                        echo htmlspecialchars($advChannelParts ? implode('; ', $advChannelParts) : 'Unavailable', ENT_QUOTES, 'UTF-8');
+                        ?>
+                    </td>
+                    <td>Grouped by the fixed <code>donations.channel</code> enum—no personal fields</td>
+                </tr>
+                <tr>
                     <td>Fund allocation</td>
                     <td><?= formatCurrency($total_allocated) ?></td>
                     <td><?= htmlspecialchars($allocation_status_summary, ENT_QUOTES, 'UTF-8') ?>. <?= htmlspecialchars($allocation_comparison, ENT_QUOTES, 'UTF-8') ?></td>
                 </tr>
                 <tr>
-                    <td>Fund-use transparency (human-confirmed evidence)</td>
-                    <td><?= $util_ev_cnt ?> of <?= $util_spent_cnt ?> spent allocation/disbursement records have confirmed evidence (<?= number_format($util_evidence_rate, 1) ?>%)</td>
-                    <td>Only audit documents with a human-confirmed status count; <?= $confirmedEvidenceDocuments ?> unique confirmed document(s). Evidence-backed spend <?= formatCurrency($util_ev_total) ?> of <?= formatCurrency($util_spent_total) ?> total spend.</td>
+                    <td>Fund-utilization transparency</td>
+                    <td><?= formatCurrency($util_ev_total) ?> of <?= formatCurrency($util_spent_total) ?> disbursed amount with valid evidence (<?= number_format($util_evidence_rate, 1) ?>%)</td>
+                    <td>Valid evidence is a recorded evidence URL or a human-confirmed audit document; <?= $confirmedEvidenceDocuments ?> unique confirmed document(s). Mirrored disbursement and allocation records are counted once.</td>
                 </tr>
                 <tr>
                     <td>Email delivery success rate</td>

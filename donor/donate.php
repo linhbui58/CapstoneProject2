@@ -347,7 +347,7 @@ $all_campaigns = $db->query("SELECT id, title FROM campaigns WHERE status='activ
         </div>
         <?php foreach([
             ['bi-send-fill',          '#dbeafe','#1447c0', 'You create a donation and continue to payOS checkout'],
-            ['bi-shield-check-fill',  '#ede9fe','#7c3aed', 'After payment arrives, Finance Staff reviews the transaction'],
+            ['bi-shield-check',       '#ede9fe','#7c3aed', 'After payment arrives, Finance Staff reviews the transaction'],
             ['bi-bell-fill',          '#dcfce7','#16a34a', 'You receive confirmation notification'],
             ['bi-graph-up-arrow',     '#fff7ed','#c2410c', 'Campaign progress updates automatically'],
         ] as [$ic,$bg,$color,$txt]): ?>

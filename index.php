@@ -1011,7 +1011,7 @@ a { text-decoration: none; color: inherit; }
                     </a>
                 </div>
                 <div class="hero-trust">
-                    <div class="hero-trust-item"><i class="bi bi-shield-check-fill"></i>Staff-verified donations</div>
+                    <div class="hero-trust-item"><i class="bi bi-shield-check"></i>Staff-verified donations</div>
                     <div class="hero-trust-sep"></div>
                     <div class="hero-trust-item"><i class="bi bi-eye-fill"></i>Full transparency</div>
                     <div class="hero-trust-sep"></div>
@@ -1109,7 +1109,7 @@ a { text-decoration: none; color: inherit; }
             <?php
             $feats = [
                 [
-                    'bi-shield-check-fill',
+                    'bi-shield-check',
                     'linear-gradient(135deg,#dbeafe,#eff6ff)', '#1447c0',
                     'feat-card-blue',
                     'Verified Donations',
@@ -1256,7 +1256,7 @@ a { text-decoration: none; color: inherit; }
                 ['bi-person-plus-fill', '#eff6ff', '#1447c0', 'Register',           'Create your free donor account in under 2 minutes.'],
                 ['bi-collection-fill',  '#f0fdf4', '#16a34a', 'Choose Campaign',    'Browse active campaigns and select a cause you care about.'],
                 ['bi-cash-coin',        '#fffbeb', '#d97706', 'Make a Donation',    'Submit your donation with bank transaction details for verification.'],
-                ['bi-shield-check-fill','#faf5ff', '#7c3aed', 'Verified &amp; Track','Finance Staff verifies your transaction. Track your real-world impact live.'],
+                ['bi-shield-check','#faf5ff', '#7c3aed', 'Verified &amp; Track','Finance Staff verifies your transaction. Track your real-world impact live.'],
             ];
             foreach ($steps as $i => [$ic, $bg, $co, $ti, $de]):
             ?>
@@ -1398,6 +1398,124 @@ a { text-decoration: none; color: inherit; }
     </div>
 </footer>
 
+<style>
+#vcf-chat-root { position:fixed; right:22px; bottom:22px; z-index:1050; font-family:inherit; }
+#vcf-chat-toggle { width:58px; height:58px; border:0; border-radius:50%; color:#fff; background:#1447c0; box-shadow:0 6px 24px rgba(20,71,192,.35); font-size:1.45rem; cursor:pointer; }
+#vcf-chat-panel { width:min(370px, calc(100vw - 28px)); height:min(540px, calc(100vh - 105px)); min-height:340px; display:flex; flex-direction:column; overflow:hidden; background:#fff; border:1px solid #dbe3ef; border-radius:16px; box-shadow:0 16px 48px rgba(15,23,42,.22); }
+#vcf-chat-panel[hidden], #vcf-chat-toggle[hidden] { display:none; }
+.vcf-chat-head { display:flex; align-items:center; justify-content:space-between; padding:14px 16px; color:#fff; background:#1447c0; }
+.vcf-chat-title { font-weight:700; font-size:.95rem; }
+.vcf-chat-subtitle { margin-top:3px; font-size:.7rem; color:rgba(255,255,255,.82); }
+.vcf-chat-close { border:0; background:transparent; color:#fff; font-size:1.35rem; line-height:1; cursor:pointer; }
+#vcf-chat-messages { flex:1; overflow:auto; padding:14px; background:#f8fafc; }
+.vcf-chat-message { max-width:90%; margin:0 0 10px; padding:9px 12px; border-radius:13px; font-size:.82rem; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+.vcf-chat-message.assistant { color:#1e293b; background:#fff; border:1px solid #e2e8f0; border-top-left-radius:4px; }
+.vcf-chat-message.user { margin-left:auto; color:#fff; background:#1447c0; border-top-right-radius:4px; }
+.vcf-chat-suggestions { display:flex; flex-wrap:wrap; gap:6px; padding:0 12px 10px; background:#f8fafc; }
+.vcf-chat-suggestions button { padding:6px 9px; color:#1447c0; background:#fff; border:1px solid #bfdbfe; border-radius:14px; font-size:.68rem; cursor:pointer; }
+.vcf-chat-form { display:flex; gap:8px; padding:10px 12px; border-top:1px solid #e2e8f0; }
+#vcf-chat-input { min-width:0; flex:1; padding:9px 11px; border:1px solid #cbd5e1; border-radius:10px; font:inherit; font-size:.82rem; outline-color:#1447c0; }
+#vcf-chat-send { width:40px; border:0; border-radius:10px; color:#fff; background:#1447c0; cursor:pointer; }
+#vcf-chat-send:disabled { opacity:.55; cursor:wait; }
+@media (max-width:480px) { #vcf-chat-root { right:12px; bottom:12px; } #vcf-chat-panel { width:calc(100vw - 24px); height:min(70vh, 540px); } }
+</style>
+<div id="vcf-chat-root">
+    <button id="vcf-chat-toggle" type="button" aria-label="Open chat assistant" aria-expanded="false"><i class="bi bi-chat-dots-fill"></i></button>
+    <section id="vcf-chat-panel" aria-label="Public chat assistant" hidden>
+        <div class="vcf-chat-head">
+            <div><div class="vcf-chat-title">VCF Assistant · Trợ lý VCF</div><div class="vcf-chat-subtitle">Public campaign information · Thông tin chiến dịch công khai</div></div>
+            <button class="vcf-chat-close" type="button" aria-label="Close chat">&times;</button>
+        </div>
+        <div id="vcf-chat-messages" role="log" aria-live="polite"></div>
+        <div class="vcf-chat-suggestions">
+            <button type="button" data-chat-prompt="List active campaigns / Liệt kê các chiến dịch đang hoạt động">Active campaigns / Chiến dịch đang hoạt động</button>
+            <button type="button" data-chat-prompt="How much has been raised? / Tổng số tiền quyên góp là bao nhiêu?">Donation totals / Tổng quyên góp</button>
+            <button type="button" data-chat-prompt="Show completed campaigns / Cho tôi xem các chiến dịch đã hoàn thành">Completed campaigns / Chiến dịch đã hoàn thành</button>
+        </div>
+        <form class="vcf-chat-form">
+            <input id="vcf-chat-input" type="text" maxlength="1000" placeholder="Ask in English or Vietnamese / Hỏi bằng tiếng Việt hoặc tiếng Anh" autocomplete="off" required>
+            <button id="vcf-chat-send" type="submit" aria-label="Send message"><i class="bi bi-send-fill"></i></button>
+        </form>
+    </section>
+</div>
+<?php
+if (empty($_SESSION['public_chat_csrf'])) {
+    $_SESSION['public_chat_csrf'] = bin2hex(random_bytes(32));
+}
+$chatCsrfToken = $_SESSION['public_chat_csrf'];
+?>
+<script>
+(function () {
+    const root = document.getElementById('vcf-chat-root');
+    const panel = root.querySelector('#vcf-chat-panel');
+    const toggle = root.querySelector('#vcf-chat-toggle');
+    const messages = root.querySelector('#vcf-chat-messages');
+    const form = root.querySelector('.vcf-chat-form');
+    const input = root.querySelector('#vcf-chat-input');
+    const send = root.querySelector('#vcf-chat-send');
+    const history = [];
+    const key = 'vcf-public-chat-history-v1';
+    const csrfToken = <?= json_encode($chatCsrfToken, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    function save() {
+        try { sessionStorage.setItem(key, JSON.stringify(history.slice(-12))); } catch (error) {}
+    }
+    function add(role, text, persist) {
+        const bubble = document.createElement('div');
+        bubble.className = 'vcf-chat-message ' + role;
+        bubble.textContent = text;
+        messages.appendChild(bubble);
+        messages.scrollTop = messages.scrollHeight;
+        history.push({ role: role, text: text });
+        if (persist !== false) save();
+    }
+    try {
+        const stored = JSON.parse(sessionStorage.getItem(key) || '[]');
+        if (Array.isArray(stored)) stored.slice(-12).forEach(function (item) {
+            if (item && ['assistant', 'user'].includes(item.role) && typeof item.text === 'string') add(item.role, item.text, false);
+        });
+    } catch (error) {}
+    if (!history.length) add('assistant', 'Hello! Ask about public campaigns and verified donation totals. / Xin chào! Hãy hỏi về các chiến dịch công khai và tổng quyên góp đã xác minh.');
+    function open(value) {
+        panel.hidden = !value;
+        toggle.hidden = value;
+        toggle.setAttribute('aria-expanded', value ? 'true' : 'false');
+        if (value) input.focus();
+    }
+    toggle.addEventListener('click', function () { open(true); });
+    root.querySelector('.vcf-chat-close').addEventListener('click', function () { open(false); toggle.focus(); });
+    async function ask(text) {
+        const question = text.trim();
+        if (!question || send.disabled) return;
+        add('user', question);
+        input.value = '';
+        send.disabled = true;
+        const waiting = document.createElement('div');
+        waiting.className = 'vcf-chat-message assistant';
+        waiting.textContent = 'Thinking… / Đang trả lời…';
+        messages.appendChild(waiting);
+        try {
+            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/api/chat_assistant.php', ENT_QUOTES, 'UTF-8') ?>', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: question, csrf_token: csrfToken })
+            });
+            const result = await response.json();
+            waiting.remove();
+            add('assistant', result.answer || result.error || 'Please try again later. / Vui lòng thử lại sau.');
+        } catch (error) {
+            waiting.remove();
+            add('assistant', 'The assistant is unavailable right now. / Trợ lý hiện không khả dụng.');
+        } finally {
+            send.disabled = false;
+            input.focus();
+        }
+    }
+    form.addEventListener('submit', function (event) { event.preventDefault(); ask(input.value); });
+    root.querySelectorAll('[data-chat-prompt]').forEach(function (button) {
+        button.addEventListener('click', function () { ask(button.dataset.chatPrompt); });
+    });
+})();
+</script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

@@ -3,11 +3,14 @@ $pageTitle = 'Campaign Impact Report';
 $activePage = 'reports';
 require_once dirname(__DIR__) . '/includes/header.php';
 requireRole('manager');
-require_once dirname(__DIR__) . '/includes/gemini_client.php';
+require_once dirname(__DIR__) . '/includes/campaign_impact_ai.php';
 require_once dirname(__DIR__) . '/includes/verification_helper.php';
 
 $db = getApplicationDB();
-$campaignId = (int)($_GET['campaign_id'] ?? 0);
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$campaignId = (int)($_POST['campaign_id'] ?? $_GET['campaign_id'] ?? 0);
 $campaignOptions = $db->query("SELECT id,title,status FROM campaigns ORDER BY title ASC");
 
 $campaign = null;
@@ -103,30 +106,59 @@ if ($campaign) {
         . ', while disbursement records marked disbursed total ' . formatCurrency($disbursed) . '.';
     $summary .= ' ' . number_format(count($updates)) . ' published campaign impact update(s) are available.';
 
-    if ($_SERVER['REQUEST_METHOD']==='POST' && (($_POST['action']??'')==='generate_ai_summary')) {
-        $cfg = getGeminiConfig(false);
-        if (!$cfg['configured']) {
-            $summaryError = 'Gemini is not configured. The verified template summary is shown instead.';
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && (($_POST['action'] ?? '') === 'generate_ai_summary')) {
+        $csrfToken = $_POST['csrf_token'] ?? '';
+        if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+            $summaryError = 'Invalid security token. Refresh the page and try again.';
         } else {
+            $confirmedAllocations = [];
+            foreach ($allocations as $allocation) {
+                $confirmedCount = (int) ($auditEvidenceBySource['allocation:' . (int) $allocation['id']]['confirmed'] ?? 0);
+                if ($confirmedCount > 0) {
+                    $confirmedAllocations[] = [
+                        'purpose' => $allocation['purpose'],
+                        'amount' => (float) $allocation['amount'],
+                        'confirmed_documents' => $confirmedCount,
+                    ];
+                }
+            }
+            $confirmedDisbursements = [];
+            foreach ($disbursements as $disbursement) {
+                $confirmedCount = (int) ($auditEvidenceBySource['disbursement:' . (int) $disbursement['id']]['confirmed'] ?? 0);
+                if ($disbursement['status'] === 'disbursed' && $confirmedCount > 0) {
+                    $confirmedDisbursements[] = [
+                        'title' => $disbursement['title'],
+                        'amount' => (float) $disbursement['amount'],
+                        'confirmed_documents' => $confirmedCount,
+                    ];
+                }
+            }
+
             try {
-                $payload = [
-                    'systemInstruction'=>['parts'=>[['text'=>'Write a concise campaign impact summary using only the verified aggregate fields supplied. Never invent beneficiaries, activities, allocations, or expenditures. Label estimates explicitly. Return plain text.']]],
-                    'contents'=>[['role'=>'user','parts'=>[['text'=>json_encode([
-                        'title'=>$campaign['title'],'status'=>$campaign['status'],
-                        'target'=>$target,'verified_raised'=>$verifiedRaised,'unique_donors'=>$donorCount,
-                        'total_allocated'=>$allocated,'disbursed'=>$disbursed,
-                        'published_updates'=>array_map(static fn($u)=>['title'=>$u['title'],'content'=>$u['content']],array_slice($updates,0,5))
-                    ],JSON_UNESCAPED_UNICODE)]]]],
-                    'generationConfig'=>['temperature'=>0.2,'maxOutputTokens'=>700],
-                ];
-                $response=callGeminiGenerateContent($payload,60);
-                $aiText=$response['candidates'][0]['content']['parts'][0]['text']??'';
-                if (!is_string($aiText)||trim($aiText)==='') throw new RuntimeException('Gemini returned an empty impact summary.');
-                $summary=trim($aiText);
-                $summaryMode='AI Summary - Verified Data';
-            } catch(Throwable $e) {
-                error_log('Impact report AI summary failed: '.$e->getMessage());
-                $summaryError='AI summary unavailable: '.$e->getMessage();
+                $cfg = getGeminiConfig(false);
+                if (!$cfg['configured']) {
+                    $summaryError = 'Gemini is not configured. The verified template summary is shown instead.';
+                } else {
+                    $summary = generateCampaignImpactSummary([
+                        'campaign' => $campaign['title'],
+                        'target_amount' => $target,
+                        'verified_donations' => $verifiedRaised,
+                        'target_attainment_percent' => $target > 0 ? round(($verifiedRaised / $target) * 100, 1) : null,
+                        'allocations_with_confirmed_documents' => $confirmedAllocations,
+                        'disbursements_with_confirmed_documents' => $confirmedDisbursements,
+                        'published_campaign_updates' => array_map(
+                            static fn($update) => [
+                                'title' => $update['title'],
+                                'content' => mb_strimwidth($update['content'], 0, 1000, '…', 'UTF-8'),
+                            ],
+                            array_slice($updates, 0, 5)
+                        ),
+                    ]);
+                    $summaryMode = 'AI Summary - Verified Data';
+                }
+            } catch (Throwable $exception) {
+                error_log('Impact report AI summary failed: ' . $exception->getMessage());
+                $summaryError = 'AI summary unavailable. The verified template summary is shown instead.';
             }
         }
     }
@@ -185,11 +217,14 @@ if ($campaign) {
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <div class="fw-bold small">Impact Summary <span class="badge bg-light text-secondary"><?= htmlspecialchars($summaryMode,ENT_QUOTES,'UTF-8') ?></span></div>
                 <form method="POST" class="impact-report-controls">
+                    <input type="hidden" name="campaign_id" value="<?= (int) $campaignId ?>">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="action" value="generate_ai_summary">
                     <button class="btn btn-sm btn-outline-primary"><i class="bi bi-stars me-1"></i>Generate AI Summary</button>
                 </form>
             </div>
-            <div class="impact-report-summary small"><?= nl2br(htmlspecialchars($summary,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')) ?></div>
+            <textarea id="impactSummaryEditor" class="form-control form-control-sm impact-report-controls" rows="6" aria-label="Editable impact summary"><?= htmlspecialchars($summary, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></textarea>
+            <div id="impactSummaryPrint" class="impact-report-summary small" aria-hidden="true"><?= nl2br(htmlspecialchars($summary, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?></div>
         </section>
 
         <section class="impact-report-section">
@@ -254,5 +289,24 @@ if ($campaign) {
     </article>
     <?php endif; ?>
 </div>
+
+<style>
+@media print {
+    #impactSummaryEditor { display:none!important; }
+    #impactSummaryPrint { display:block!important; white-space:pre-wrap; }
+}
+@media screen {
+    #impactSummaryPrint { display:none; }
+}
+</style>
+<script>
+window.addEventListener('beforeprint', function () {
+    const editor = document.getElementById('impactSummaryEditor');
+    const printSummary = document.getElementById('impactSummaryPrint');
+    if (editor && printSummary) {
+        printSummary.textContent = editor.value;
+    }
+});
+</script>
 
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>

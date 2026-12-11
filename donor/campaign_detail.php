@@ -490,7 +490,7 @@ $ts_bg    = $ts_score >= 80 ? '#f0fdf4'  : ($ts_score >= 50 ? '#fffbeb'  : '#fef
                         <?php if ($hasEv): ?>
                         <div style="margin-top:12px;padding-top:11px;border-top:1px solid #f9fafb;">
                             <div style="font-size:.64rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;margin-bottom:7px;display:flex;align-items:center;gap:4px;">
-                                <i class="bi bi-shield-check-fill" style="color:#22c55e;"></i> Evidence
+                                <i class="bi bi-shield-check" style="color:#22c55e;"></i> Evidence
                             </div>
                             <?php if ($isPdf): ?>
                             <a href="<?= SITE_URL.'/'.htmlspecialchars($a['evidence_url']) ?>" target="_blank"
@@ -635,7 +635,7 @@ $ts_bg    = $ts_score >= 80 ? '#f0fdf4'  : ($ts_score >= 50 ? '#fffbeb'  : '#fef
     <!-- Transparency note -->
     <div style="background:#1e3a8a;border-radius:12px;padding:15px 17px;">
         <div style="font-size:.75rem;font-weight:700;color:white;margin-bottom:6px;display:flex;align-items:center;gap:6px;">
-            <i class="bi bi-shield-check-fill" style="color:#4ade80;font-size:.82rem;"></i> 100% Transparent
+            <i class="bi bi-shield-check" style="color:#4ade80;font-size:.82rem;"></i> 100% Transparent
         </div>
         <div style="font-size:.72rem;color:rgba(255,255,255,.6);line-height:1.65;">Every donation is verified by Finance Staff. Fund usage is tracked with evidence and published here.</div>
     </div>

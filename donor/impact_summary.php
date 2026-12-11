@@ -3,6 +3,8 @@ $pageTitle  = 'My Impact Summary';
 $activePage = 'impact';
 require_once dirname(__DIR__) . '/includes/header.php';
 requireRole('donor');
+require_once dirname(__DIR__) . '/includes/campaign_impact_ai.php';
+require_once dirname(__DIR__) . '/includes/verification_helper.php';
 
 $db  = getApplicationDB();
 $uid = $user['id'];
@@ -99,6 +101,127 @@ if ($impact_summaries) {
         $summary_map[$s['campaign_id']] = $s;
     }
 }
+}
+
+$generatedImpactSummary = '';
+$generatedImpactCampaignId = 0;
+$generatedImpactMode = 'Template Summary';
+$impactSummaryError = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'generate_campaign_ai_summary') {
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    $requestedCampaignId = filter_var($_POST['campaign_id'] ?? null, FILTER_VALIDATE_INT);
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        $impactSummaryError = 'Invalid security token. Refresh the page and try again.';
+    } elseif (!$requestedCampaignId || $requestedCampaignId <= 0) {
+        $impactSummaryError = 'Select a valid campaign before generating a summary.';
+    } else {
+        $campaignStmt = $db->prepare("
+            SELECT c.title, c.status, c.target_amount,
+                   (SELECT COALESCE(SUM(d.amount), 0) FROM donations d
+                    WHERE d.campaign_id = c.id AND d.status = 'verified') AS verified_raised
+            FROM campaigns c
+            WHERE c.id = ?
+              AND EXISTS (
+                  SELECT 1 FROM donations d
+                  WHERE d.campaign_id = c.id AND d.donor_id = ? AND d.status = 'verified'
+              )
+            LIMIT 1
+        ");
+        $campaignStmt->bind_param('ii', $requestedCampaignId, $uid);
+        $campaignStmt->execute();
+        $impactCampaign = stmtFetchAllAssoc($campaignStmt)[0] ?? null;
+        $campaignStmt->close();
+
+        if (!$impactCampaign) {
+            $impactSummaryError = 'That campaign is not available in your verified donation history.';
+        } else {
+            $generatedImpactCampaignId = (int) $requestedCampaignId;
+            $target = (float) $impactCampaign['target_amount'];
+            $raised = (float) $impactCampaign['verified_raised'];
+            $attainment = $target > 0 ? round(($raised / $target) * 100, 1) : null;
+            $confirmedAllocations = [];
+            $confirmedDisbursements = [];
+            $auditTableResult = $db->query("SHOW TABLES LIKE 'fund_audit_documents'");
+            if ($auditTableResult instanceof mysqli_result && $auditTableResult->num_rows > 0) {
+                $allocationStmt = $db->prepare("
+                    SELECT fa.purpose, fa.amount, COUNT(fad.id) AS confirmed_documents
+                    FROM fund_allocations fa
+                    JOIN fund_audit_documents fad
+                      ON fad.fund_allocation_id = fa.id
+                     AND fad.verification_status = 'confirmed'
+                    WHERE fa.campaign_id = ?
+                    GROUP BY fa.id, fa.purpose, fa.amount
+                ");
+                $allocationStmt->bind_param('i', $requestedCampaignId);
+                $allocationStmt->execute();
+                $confirmedAllocations = stmtFetchAllAssoc($allocationStmt);
+                $allocationStmt->close();
+
+                $disbursementStmt = $db->prepare("
+                    SELECT dr.title, dr.amount, COUNT(fad.id) AS confirmed_documents
+                    FROM disbursement_requests dr
+                    JOIN fund_audit_documents fad
+                      ON fad.disbursement_request_id = dr.id
+                     AND fad.verification_status = 'confirmed'
+                    WHERE dr.campaign_id = ? AND dr.status = 'disbursed'
+                    GROUP BY dr.id, dr.title, dr.amount
+                ");
+                $disbursementStmt->bind_param('i', $requestedCampaignId);
+                $disbursementStmt->execute();
+                $confirmedDisbursements = stmtFetchAllAssoc($disbursementStmt);
+                $disbursementStmt->close();
+            }
+
+            $updateStmt = $db->prepare("
+                SELECT title, content
+                FROM campaign_updates
+                WHERE campaign_id = ? AND is_published = 1
+                ORDER BY created_at DESC
+                LIMIT 5
+            ");
+            $updateStmt->bind_param('i', $requestedCampaignId);
+            $updateStmt->execute();
+            $publishedUpdates = stmtFetchAllAssoc($updateStmt);
+            $updateStmt->close();
+
+            $generatedImpactSummary = '"' . $impactCampaign['title'] . '" has '
+                . formatCurrency($raised) . ' in verified donations against a target of '
+                . formatCurrency($target) . '. '
+                . ($attainment === null
+                    ? 'Target attainment is unavailable because no target is recorded.'
+                    : number_format($attainment, 1) . '% of the campaign target has been reached.')
+                . ' There are ' . count($confirmedAllocations) . ' allocation record(s) and '
+                . count($confirmedDisbursements) . ' disbursed record(s) with confirmed audit documents, and '
+                . count($publishedUpdates) . ' published campaign update(s).';
+
+            try {
+                $geminiConfig = getGeminiConfig(false);
+                if ($geminiConfig['configured']) {
+                    $generatedImpactSummary = generateCampaignImpactSummary([
+                        'campaign' => $impactCampaign['title'],
+                        'target_amount' => $target,
+                        'verified_donations' => $raised,
+                        'target_attainment_percent' => $attainment,
+                        'allocations_with_confirmed_documents' => $confirmedAllocations,
+                        'disbursements_with_confirmed_documents' => $confirmedDisbursements,
+                        'published_campaign_updates' => array_map(
+                            static fn($update) => [
+                                'title' => $update['title'],
+                                'content' => mb_strimwidth($update['content'], 0, 1000, '…', 'UTF-8'),
+                            ],
+                            $publishedUpdates
+                        ),
+                    ]);
+                    $generatedImpactMode = 'AI Summary';
+                } else {
+                    $impactSummaryError = 'Gemini is not configured. A fixed summary is shown instead.';
+                }
+            } catch (Throwable $exception) {
+                error_log('Donor impact summary generation failed: ' . $exception->getMessage());
+                $impactSummaryError = 'AI summary unavailable. A fixed summary is shown instead.';
+            }
+        }
+    }
 }
 
 // ── Segment info ──────────────────────────────────
@@ -235,6 +358,9 @@ $camps_supported  = (int)$overall['campaigns_supported'];
         </span>
         Your Campaign Impact
     </div>
+    <?php if ($impactSummaryError !== ''): ?>
+        <div class="alert alert-warning py-2 small"><?= htmlspecialchars($impactSummaryError, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
+    <?php endif; ?>
 
     <div style="display:flex;flex-direction:column;gap:16px;">
     <?php
@@ -305,6 +431,23 @@ $camps_supported  = (int)$overall['campaigns_supported'];
                     </div>
                     <div style="font-size:.67rem;color:#94a3b8;margin-top:3px;"><?= number_format($c['raised_amount']/1000000,1) ?>M raised of <?= number_format($c['target_amount']/1000000,0) ?>M VND goal</div>
                 </div>
+                <form method="POST" class="mt-3">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="action" value="generate_campaign_ai_summary">
+                    <input type="hidden" name="campaign_id" value="<?= (int) $c['id'] ?>">
+                    <button class="btn btn-sm btn-outline-primary" type="submit">
+                        <i class="bi bi-stars me-1"></i>Generate AI Summary
+                    </button>
+                </form>
+                <?php if ($generatedImpactCampaignId === (int) $c['id'] && $generatedImpactSummary !== ''): ?>
+                    <div class="mt-3 p-3 rounded" style="background:#f0fdf4;border:1px solid #bbf7d0;">
+                        <div class="small fw-bold text-success mb-2">
+                            <i class="bi bi-stars me-1"></i>Your Campaign Impact
+                            <span class="badge text-bg-success ms-1"><?= htmlspecialchars($generatedImpactMode, ENT_QUOTES, 'UTF-8') ?></span>
+                        </div>
+                        <p class="small text-dark mb-0" style="line-height:1.65;"><?= nl2br(htmlspecialchars($generatedImpactSummary, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?></p>
+                    </div>
+                <?php endif; ?>
             </div>
         </div>
 

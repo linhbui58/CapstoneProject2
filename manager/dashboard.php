@@ -4,6 +4,8 @@ $activePage = 'dashboard';
 require_once dirname(__DIR__) . '/includes/header.php';
 requireRole('manager');
 $db = getApplicationDB();
+require_once dirname(__DIR__) . '/includes/kpi_helper.php';
+$coreKpis = computeDashboardKpis($db, null, null);
 
 $total_raised   = $db->query("SELECT COALESCE(SUM(amount),0) as t FROM donations WHERE status='verified'")->fetch_assoc()['t'];
 $total_donors   = $db->query("SELECT COUNT(DISTINCT donor_id) as t FROM donations WHERE status='verified'")->fetch_assoc()['t'];
@@ -43,6 +45,7 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
 .manager-dashboard-heading p { color:#718096!important;font-size:.76rem!important; }
 .manager-dashboard-report-link { padding:8px 13px!important;border-radius:8px!important;background:#1746a2!important;box-shadow:0 2px 6px rgba(23,70,162,.18)!important;font-size:.75rem!important; }
 .manager-dashboard-kpis { grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:10px!important;margin-bottom:16px!important; }
+.manager-core-kpi-summary { grid-template-columns:repeat(5,minmax(0,1fr))!important; }
 .manager-dashboard-kpi { min-width:0;padding:12px 12px!important;border-color:#e5eaf1!important;border-radius:11px!important;box-shadow:0 2px 7px rgba(15,23,42,.035)!important; }
 .manager-dashboard-kpi-icon { width:32px!important;height:32px!important;margin-bottom:8px!important;border-radius:9px!important; }
 .manager-dashboard-kpi-value { color:#172b45!important;font-size:1rem!important;font-weight:750!important;white-space:nowrap; }
@@ -71,6 +74,7 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
 .manager-dashboard-channel-canvas { display:block;max-height:180px;width:100%!important; }
 @media (max-width:1200px) {
     .manager-dashboard-kpis { grid-template-columns:repeat(3,minmax(0,1fr))!important; }
+    .manager-core-kpi-summary { grid-template-columns:repeat(3,minmax(0,1fr))!important; }
     .manager-dashboard-charts { grid-template-columns:minmax(0,1fr) 250px!important; }
     .manager-dashboard-bottom { grid-template-columns:repeat(2,minmax(0,1fr))!important; }
     .manager-dashboard-bottom > :first-child { grid-column:1/-1; }
@@ -78,6 +82,7 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
 @media (max-width:767.98px) {
     .manager-dashboard-heading { align-items:flex-start!important; }
     .manager-dashboard-kpis { grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important; }
+    .manager-core-kpi-summary { grid-template-columns:repeat(2,minmax(0,1fr))!important; }
     .manager-dashboard-kpi { padding:11px!important; }
     .manager-dashboard-charts,.manager-dashboard-bottom { grid-template-columns:minmax(0,1fr)!important; }
     .manager-dashboard-bottom > :first-child { grid-column:auto; }
@@ -128,6 +133,32 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
         </div>
         <div class="manager-dashboard-kpi-value" style="font-size:1.1rem;font-weight:800;color:#0f172a;letter-spacing:-.02em;line-height:1.1;margin-bottom:4px;"><?= $val ?></div>
         <div class="manager-dashboard-kpi-label" style="font-size:.64rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#94a3b8;"><?= $lbl ?></div>
+    </div>
+    <?php endforeach; ?>
+</div>
+
+<!-- Core Business KPI summary -->
+<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:16px;" class="manager-core-kpi-summary">
+    <?php
+    $targetKpi = $coreKpis['kpis']['target_attainment'];
+    $retentionKpi = $coreKpis['kpis']['donor_retention'];
+    $avgKpi = $coreKpis['kpis']['avg_donation'];
+    $transparencyKpi = $coreKpis['kpis']['fund_transparency'];
+    $verificationKpi = $coreKpis['kpis']['verification_turnaround'];
+    $coreSummary = [
+        [$targetKpi['available'] ? number_format((float)$targetKpi['value'],1).'%' : 'Unavailable', 'Campaign Target', 'bi-trophy-fill'],
+        [$retentionKpi['available'] ? number_format((float)$retentionKpi['value'],1).'%' : 'Unavailable', 'Donor Retention', 'bi-arrow-repeat'],
+        [$avgKpi['available'] ? formatCurrency((float)$avgKpi['value']) : 'Unavailable', 'Average Donation', 'bi-currency-exchange'],
+        [$transparencyKpi['available'] ? number_format((float)$transparencyKpi['value'],1).'%' : 'Unavailable', 'Fund Transparency', 'bi-pie-chart-fill'],
+        [$verificationKpi['available'] ? number_format((float)$verificationKpi['value'],1).'h' : 'Unavailable', 'Verification & ACK', 'bi-envelope-check-fill'],
+    ];
+    foreach ($coreSummary as [$value,$label,$icon]): ?>
+    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;display:flex;align-items:center;gap:9px;min-width:0;">
+        <i class="bi <?= $icon ?>" style="color:#2455a6;font-size:.9rem;"></i>
+        <div style="min-width:0;">
+            <div style="font-size:.78rem;font-weight:800;color:#263b54;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?></div>
+            <div style="font-size:.57rem;font-weight:700;text-transform:uppercase;letter-spacing:.045em;color:#94a3b8;"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></div>
+        </div>
     </div>
     <?php endforeach; ?>
 </div>
