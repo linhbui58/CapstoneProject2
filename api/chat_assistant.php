@@ -89,7 +89,18 @@ session_write_close();
 
 $normalizedMessage = strtolower(trim((string) preg_replace('/[^a-z0-9\s]/i', ' ', $message)));
 $normalizedMessage = preg_replace('/\s+/', ' ', $normalizedMessage);
-if (preg_match('/\b(what can you do|what do you do|how can you help|what can i ask|your capabilities)\b/', $normalizedMessage)) {
+$asksCapabilities = preg_match('/\b(what can you do|what do you do|how can you help|what can i ask|your capabilities)\b/', $normalizedMessage) === 1;
+$asksActiveCampaigns = preg_match('/\b(?:active campaigns?|campaigns? (?:are|currently) active|list active campaigns?)\b/', $normalizedMessage) === 1;
+$asksPersonalData = preg_match('/\b(?:who am i|my name|my email|my phone|my address|my personal details|donor names?|donor identities|who donated)\b/', $normalizedMessage) === 1;
+
+if ($asksPersonalData) {
+    chatRespond(200, [
+        'answer' => 'I cannot identify you or disclose donor identities. This public assistant does not have access to user account details.',
+        'fallback' => true,
+    ]);
+}
+
+if ($asksCapabilities && !$asksActiveCampaigns) {
     chatRespond(200, [
         'answer' => 'I can summarize public active and completed campaigns, verified donation totals, campaign progress toward targets, deadlines, and locations. I can also explain how to donate and how transaction verification works. I cannot access or disclose personal donor information.',
         'fallback' => true,
@@ -174,16 +185,22 @@ try {
         'donation_and_verification_guide' => $donationGuide,
     ];
 
-    if (preg_match('/\b(?:active campaigns?|campaigns? (?:are|currently) active|list active campaigns?)\b/', $normalizedMessage)) {
+    if ($asksActiveCampaigns) {
         $activeCampaigns = array_values(array_filter(
             $campaigns,
             static fn(array $campaign): bool => $campaign['status'] === 'active'
         ));
         if ($activeCampaigns === []) {
-            chatRespond(200, ['answer' => 'There are currently no active campaigns.', 'fallback' => true]);
+            $answer = $asksCapabilities
+                ? 'I can summarize public campaign and donation information. There are currently no active campaigns.'
+                : 'There are currently no active campaigns.';
+            chatRespond(200, ['answer' => $answer, 'fallback' => true]);
         }
 
-        $answer = 'There are currently ' . count($activeCampaigns) . ' active campaign(s):';
+        $campaignLabel = count($activeCampaigns) === 1 ? 'campaign' : 'campaigns';
+        $answer = ($asksCapabilities
+            ? 'I can summarize public campaign and donation information.' . "\n\n"
+            : '') . 'There are currently ' . count($activeCampaigns) . ' active ' . $campaignLabel . ':';
         foreach ($activeCampaigns as $index => $campaign) {
             $answer .= "\n\n" . ($index + 1) . '. **' . $campaign['title'] . '** — Target: '
                 . number_format($campaign['target_amount'], 0, '.', ',') . ' VND | Verified raised: '
