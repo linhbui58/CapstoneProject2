@@ -1,4 +1,9 @@
 <?php
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_GET['chat_assistant'] ?? '') === '1') {
+    require __DIR__ . '/api/chat_assistant.php';
+    exit;
+}
+
 ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
@@ -1494,7 +1499,7 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
         waiting.textContent = 'Thinking…';
         messages.appendChild(waiting);
         try {
-            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/chat_assistant.php', ENT_QUOTES, 'UTF-8') ?>', {
+            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/index.php?chat_assistant=1', ENT_QUOTES, 'UTF-8') ?>', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: question, csrf_token: csrfToken })

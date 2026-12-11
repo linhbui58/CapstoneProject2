@@ -143,7 +143,7 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
         messages.appendChild(waiting);
         messages.scrollTop = messages.scrollHeight;
         try {
-            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/chat_assistant.php', ENT_QUOTES, 'UTF-8') ?>', {
+            const response = await fetch('<?= htmlspecialchars(SITE_URL . '/index.php?chat_assistant=1', ENT_QUOTES, 'UTF-8') ?>', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: question, csrf_token: csrfToken })
