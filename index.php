@@ -1464,10 +1464,27 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
     function save() {
         try { sessionStorage.setItem(key, JSON.stringify(history.slice(-12))); } catch (error) {}
     }
+    function renderAssistantText(element, text) {
+        const boldPattern = /\*\*([^*\n]+)\*\*/g;
+        let lastIndex = 0;
+        let match;
+        while ((match = boldPattern.exec(text)) !== null) {
+            element.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+            const strong = document.createElement('strong');
+            strong.textContent = match[1];
+            element.appendChild(strong);
+            lastIndex = boldPattern.lastIndex;
+        }
+        element.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
     function add(role, text, persist) {
         const bubble = document.createElement('div');
         bubble.className = 'vcf-chat-message ' + role;
-        bubble.textContent = text;
+        if (role === 'assistant') {
+            renderAssistantText(bubble, text);
+        } else {
+            bubble.textContent = text;
+        }
         messages.appendChild(bubble);
         messages.scrollTop = messages.scrollHeight;
         history.push({ role: role, text: text });

@@ -174,6 +174,27 @@ try {
         'donation_and_verification_guide' => $donationGuide,
     ];
 
+    if (preg_match('/\b(?:active campaigns?|campaigns? (?:are|currently) active|list active campaigns?)\b/', $normalizedMessage)) {
+        $activeCampaigns = array_values(array_filter(
+            $campaigns,
+            static fn(array $campaign): bool => $campaign['status'] === 'active'
+        ));
+        if ($activeCampaigns === []) {
+            chatRespond(200, ['answer' => 'There are currently no active campaigns.', 'fallback' => true]);
+        }
+
+        $answer = 'There are currently ' . count($activeCampaigns) . ' active campaign(s):';
+        foreach ($activeCampaigns as $index => $campaign) {
+            $answer .= "\n\n" . ($index + 1) . '. **' . $campaign['title'] . '** — Target: '
+                . number_format($campaign['target_amount'], 0, '.', ',') . ' VND | Verified raised: '
+                . number_format($campaign['verified_raised'], 0, '.', ',') . ' VND';
+            if ($campaign['deadline'] !== '') {
+                $answer .= ' | Deadline: ' . $campaign['deadline'];
+            }
+        }
+        chatRespond(200, ['answer' => $answer, 'fallback' => true]);
+    }
+
     try {
         $payload = [
             'systemInstruction' => [
@@ -198,7 +219,7 @@ try {
             ]],
             'generationConfig' => [
                 'temperature' => 0.2,
-                'maxOutputTokens' => 500,
+                'maxOutputTokens' => 900,
             ],
         ];
         $response = callGeminiGenerateContent($payload, 30);
@@ -206,7 +227,7 @@ try {
         if (!is_string($answer) || trim($answer) === '') {
             throw new RuntimeException('Gemini returned no response.');
         }
-        chatRespond(200, ['answer' => chatTruncate(trim($answer), 3000), 'fallback' => false]);
+        chatRespond(200, ['answer' => chatTruncate(trim($answer), 6000), 'fallback' => false]);
     } catch (Throwable $exception) {
         error_log('Public chat Gemini response failed: ' . $exception->getMessage());
         chatRespond(200, [
