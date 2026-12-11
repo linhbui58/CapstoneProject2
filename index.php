@@ -1531,6 +1531,13 @@ $chatCsrfToken = $_SESSION['public_chat_csrf'];
             }
             waiting.remove();
             add('assistant', result.answer || result.error || 'The assistant could not answer that request. Please try again.');
+            if (typeof result.diagnostic === 'string' && result.diagnostic !== '') {
+                const diagnostic = document.createElement('div');
+                diagnostic.className = 'vcf-chat-message assistant';
+                diagnostic.textContent = 'Temporary diagnostic: ' + result.diagnostic;
+                messages.appendChild(diagnostic);
+                messages.scrollTop = messages.scrollHeight;
+            }
         } catch (error) {
             waiting.remove();
             add('assistant', 'Could not connect to the assistant service. Check your connection and try again.');

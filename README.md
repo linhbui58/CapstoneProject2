@@ -139,6 +139,8 @@ Finance staff and managers can upload JPG, PNG, WebP, GIF, or PDF evidence from 
 
 Managers and finance staff can use the **Campaign & Transparency Copilot** to ask natural-language questions about live database records. Gemini explains facts retrieved by fixed read-only queries; it never generates or executes SQL. General answers use aggregate campaign/fundraising data only, and donor identities are not sent to Gemini. Top-donor answers are permission-protected and generated directly from verified non-anonymous donations.
 
+For temporary public-chat troubleshooting on hosts without PHP logs, add `'diagnostics' => true` to the private `config/gemini.php` file. The chat will show a limited error detail without exposing the API key. Remove the setting or set it to `false` after testing because the public chat displays this detail to visitors.
+
 ### Donor Wall, Impact Map, and Impact Reports
 
 Existing installations should import `database/migrations/20261209_impact_recognition_map.sql` to add donor public-recognition controls and optional campaign location fields, followed by `database/migrations/20261210_campaign_schema_alignment.sql` to align the campaign status ENUM and ensure map columns exist. Review any deployment-specific status values before applying the ENUM migration. The Donor Wall only shows donors who opt in and hides anonymous contributions. The Impact Map plots only campaigns with a location name and valid coordinates stored in the database; it never invents locations. The manager Campaign Impact Report combines verified donations, allocations, disbursements, human-confirmed audit documents, and published activity updates and can be printed or saved as PDF from the browser.

@@ -35,13 +35,19 @@ function getGeminiConfig(bool $required = true): array
 
     $apiKey = $readSetting('GEMINI_API_KEY', 'api_key');
     $model = $readSetting('GEMINI_MODEL', 'model');
+    $diagnostics = ($config['diagnostics'] ?? false) === true;
     if ($model === '') {
         $model = 'gemini-3.8-flash';
     }
 
     if ($apiKey === '') {
         if (!$required) {
-            return ['configured' => false, 'api_key' => '', 'model' => $model];
+            return [
+                'configured' => false,
+                'api_key' => '',
+                'model' => $model,
+                'diagnostics' => $diagnostics,
+            ];
         }
         throw new RuntimeException(
             'Gemini is not configured. Set GEMINI_API_KEY in Apache/PHP environment variables (or config/gemini.php) and restart Apache.'
@@ -56,6 +62,7 @@ function getGeminiConfig(bool $required = true): array
         'configured' => true,
         'api_key' => $apiKey,
         'model' => $model,
+        'diagnostics' => $diagnostics,
     ];
 }
 
@@ -102,7 +109,10 @@ function callGeminiGenerateContent(array $requestPayload, int $timeoutSeconds = 
 
     if ($responseBody === false) {
         error_log('Gemini request failed: ' . $curlError);
-        throw new RuntimeException('Gemini could not be reached. Check the server connection and try again.');
+        throw new RuntimeException(
+            'Gemini could not be reached via cURL: '
+            . ($curlError !== '' ? $curlError : 'unknown transport error')
+        );
     }
 
     try {
@@ -128,7 +138,7 @@ function callGeminiGenerateContent(array $requestPayload, int $timeoutSeconds = 
         if ($httpStatus === 429) {
             throw new RuntimeException('Gemini quota or rate limit reached. Check the Google AI quota and try again later.');
         }
-        throw new RuntimeException('Gemini could not process the request right now. Please try again later.');
+        throw new RuntimeException('Gemini returned HTTP ' . $httpStatus . '.');
     }
 
     return $response;

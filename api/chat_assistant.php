@@ -212,7 +212,10 @@ try {
         chatRespond(200, ['answer' => $answer, 'fallback' => true]);
     }
 
+    $geminiDiagnostics = false;
     try {
+        $geminiConfig = getGeminiConfig(false);
+        $geminiDiagnostics = $geminiConfig['diagnostics'];
         $payload = [
             'systemInstruction' => [
                 'parts' => [[
@@ -242,15 +245,36 @@ try {
         $response = callGeminiGenerateContent($payload, 30);
         $answer = $response['candidates'][0]['content']['parts'][0]['text'] ?? '';
         if (!is_string($answer) || trim($answer) === '') {
-            throw new RuntimeException('Gemini returned no response.');
+            $candidate = $response['candidates'][0] ?? [];
+            $finishReason = is_array($candidate) && is_string($candidate['finishReason'] ?? null)
+                ? $candidate['finishReason']
+                : '';
+            $blockReason = is_array($response['promptFeedback'] ?? null)
+                && is_string($response['promptFeedback']['blockReason'] ?? null)
+                ? $response['promptFeedback']['blockReason']
+                : '';
+            $details = [];
+            if ($finishReason !== '') {
+                $details[] = 'finishReason=' . preg_replace('/[^A-Z0-9_]/', '', $finishReason);
+            }
+            if ($blockReason !== '') {
+                $details[] = 'blockReason=' . preg_replace('/[^A-Z0-9_]/', '', $blockReason);
+            }
+            throw new RuntimeException(
+                'Gemini returned no text' . ($details !== [] ? ' (' . implode(', ', $details) . ')' : '.')
+            );
         }
         chatRespond(200, ['answer' => chatTruncate(trim($answer), 6000), 'fallback' => false]);
     } catch (Throwable $exception) {
         error_log('Public chat Gemini response failed: ' . $exception->getMessage());
-        chatRespond(200, [
+        $payload = [
             'answer' => chatFallback($facts['totals'], $campaigns),
             'fallback' => true,
-        ]);
+        ];
+        if ($geminiDiagnostics) {
+            $payload['diagnostic'] = chatTruncate($exception->getMessage(), 300);
+        }
+        chatRespond(200, $payload);
     }
 } catch (Throwable $exception) {
     error_log('Public chat context loading failed: ' . $exception->getMessage());
