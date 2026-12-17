@@ -36,7 +36,7 @@ function transactionRiskSelectFields(): string
 
 /**
  * Calculate an advisory risk score (0-100) and level (Low / Medium / High) for a transaction.
- * This function only produces review signals; it never auto-approves or auto-rejects donations.
+ * This the function only produces review signals; it never auto-approves or auto-rejects donations.
  */
 function calculateTransactionRisk(array $transaction): array
 {
