@@ -78,10 +78,133 @@ function createPayOsPaymentLink(array $config, int $orderCode, int $amount, stri
 
 function getPayOsPaymentRequest(array $config, int $orderCode): array
 {
-    return callPayOsApi($config, 'GET', '/v2/payment-requests/' . $orderCode);
+    return callPayOsApi($config, 'GET', '/v2/payment-requests/' . $orderCode, null, 8);
 }
 
-function callPayOsApi(array $config, string $method, string $path, ?array $body = null): array
+function recordPayOsPayment(
+    mysqli $db,
+    int $donationId,
+    float $paidAmount,
+    string $transactionDate,
+    string $referenceCode,
+    string $bankName
+): bool {
+    if ($donationId < 1 || !is_finite($paidAmount) || $paidAmount <= 0) {
+        return false;
+    }
+
+    if (!$db->begin_transaction()) {
+        throw new RuntimeException('Unable to start PayOS payment recording: ' . $db->error);
+    }
+
+    try {
+        $donation = $db->prepare(
+            "SELECT donor_id, amount, status, channel, payment_provider
+             FROM donations
+             WHERE id = ?
+             LIMIT 1 FOR UPDATE"
+        );
+        if (!$donation) {
+            throw new RuntimeException('Unable to prepare PayOS donation lookup: ' . $db->error);
+        }
+        if (!$donation->bind_param('i', $donationId) || !$donation->execute()) {
+            throw new RuntimeException('Unable to look up PayOS donation: ' . $donation->error);
+        }
+        $donation->bind_result($donorId, $donationAmount, $donationStatus, $channel, $paymentProvider);
+        $found = $donation->fetch();
+        $donation->close();
+
+        if (!$found || $channel !== 'bank_transfer' || $paymentProvider !== 'payos'
+            || number_format((float) $donationAmount, 2, '.', '') !== number_format($paidAmount, 2, '.', '')) {
+            $db->rollback();
+            return false;
+        }
+
+        $existing = $db->prepare('SELECT id FROM transactions WHERE donation_id = ? LIMIT 1 FOR UPDATE');
+        if (!$existing) {
+            throw new RuntimeException('Unable to prepare existing PayOS transaction check: ' . $db->error);
+        }
+        if (!$existing->bind_param('i', $donationId) || !$existing->execute()) {
+            throw new RuntimeException('Unable to check existing PayOS transaction: ' . $existing->error);
+        }
+        $existing->store_result();
+        $alreadyRecorded = $existing->num_rows > 0;
+        $existing->close();
+        if ($alreadyRecorded) {
+            if (!$db->commit()) {
+                throw new RuntimeException('Unable to commit existing PayOS transaction check: ' . $db->error);
+            }
+            return true;
+        }
+        if ($donationStatus !== 'pending') {
+            $db->rollback();
+            return false;
+        }
+
+        $referenceCode = trim($referenceCode);
+        if ($referenceCode === '') {
+            $referenceCode = 'PAYOS-' . $donationId;
+        }
+        $referenceCode = substr($referenceCode, 0, 100);
+        $bankName = trim($bankName) !== '' ? substr(trim($bankName), 0, 100) : 'PayOS bank transfer';
+        $transaction = $db->prepare(
+            "INSERT INTO transactions
+                (donation_id, reference_code, bank_name, transaction_date, amount_transferred, verification_status)
+             VALUES (?, ?, ?, ?, ?, 'pending_verification')"
+        );
+        if (!$transaction) {
+            throw new RuntimeException('Unable to prepare PayOS transaction insert: ' . $db->error);
+        }
+        if (!$transaction->bind_param('isssd', $donationId, $referenceCode, $bankName, $transactionDate, $paidAmount)
+            || !$transaction->execute()) {
+            throw new RuntimeException('Unable to save PayOS transaction: ' . $transaction->error);
+        }
+        $transactionId = (int) $db->insert_id;
+        $transaction->close();
+
+        $historyNotes = sprintf(
+            'payOS confirmed receipt of %s VND. Finance staff verification is still required.',
+            number_format($paidAmount, 0, '.', ',')
+        );
+        $history = $db->prepare(
+            "INSERT INTO verification_history (transaction_id, action, performed_by, old_status, new_status, notes)
+             VALUES (?, 'submitted', ?, NULL, 'pending_verification', ?)"
+        );
+        if (!$history) {
+            throw new RuntimeException('Unable to prepare PayOS verification history: ' . $db->error);
+        }
+        if (!$history->bind_param('iis', $transactionId, $donorId, $historyNotes) || !$history->execute()) {
+            throw new RuntimeException('Unable to save PayOS verification history: ' . $history->error);
+        }
+        $history->close();
+
+        $notificationTitle = 'Payment received';
+        $notificationMessage = 'payOS confirmed receipt of ' . number_format($paidAmount, 0, '.', ',')
+            . ' VND. Your donation is awaiting Finance Staff verification.';
+        $notificationType = 'system';
+        $notification = $db->prepare(
+            'INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)'
+        );
+        if (!$notification) {
+            throw new RuntimeException('Unable to prepare PayOS payment notification: ' . $db->error);
+        }
+        if (!$notification->bind_param('isss', $donorId, $notificationTitle, $notificationMessage, $notificationType)
+            || !$notification->execute()) {
+            throw new RuntimeException('Unable to save PayOS payment notification: ' . $notification->error);
+        }
+        $notification->close();
+
+        if (!$db->commit()) {
+            throw new RuntimeException('Unable to commit PayOS payment: ' . $db->error);
+        }
+        return true;
+    } catch (Throwable $exception) {
+        $db->rollback();
+        throw $exception;
+    }
+}
+
+function callPayOsApi(array $config, string $method, string $path, ?array $body = null, int $timeoutSeconds = 20): array
 {
     if (!function_exists('curl_init')) {
         throw new RuntimeException('The PHP cURL extension is required to connect to payOS.');
@@ -100,8 +223,8 @@ function callPayOsApi(array $config, string $method, string $path, ?array $body 
     $options = [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT => 20,
+        CURLOPT_CONNECTTIMEOUT => min(5, $timeoutSeconds),
+        CURLOPT_TIMEOUT => $timeoutSeconds,
         CURLOPT_HTTPHEADER => $headers,
         CURLOPT_CUSTOMREQUEST => $method,
     ];

@@ -4,8 +4,97 @@ $activePage = 'verify';
 require_once dirname(__DIR__) . '/includes/header.php';
 require_once dirname(__DIR__) . '/includes/transaction_risk.php';
 requireRole('finance_staff');
+require_once dirname(__DIR__) . '/includes/payos.php';
 
 $db = getApplicationDB();
+$payOsSync = ['checked' => 0, 'queued' => 0, 'failed' => 0];
+try {
+    $payOsOrdersResult = $db->query(
+        "SELECT d.id, d.amount
+         FROM donations d
+         LEFT JOIN transactions t ON t.donation_id = d.id
+         WHERE d.channel = 'bank_transfer'
+           AND d.payment_provider = 'payos'
+           AND d.status = 'pending'
+           AND t.id IS NULL
+           AND d.created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)
+         ORDER BY d.created_at DESC
+         LIMIT 5"
+    );
+    if (!$payOsOrdersResult) {
+        throw new RuntimeException('Unable to find recent PayOS orders: ' . $db->error);
+    }
+
+    $payOsOrders = [];
+    while ($order = $payOsOrdersResult->fetch_assoc()) {
+        $payOsOrders[] = $order;
+    }
+    $payOsOrdersResult->free();
+    $payOsConfig = $payOsOrders !== [] ? getPayOsConfig() : [];
+
+    foreach ($payOsOrders as $order) {
+        $payOsSync['checked']++;
+        $donationId = (int) $order['id'];
+        try {
+            $paymentResponse = getPayOsPaymentRequest($payOsConfig, $donationId);
+            $paymentData = $paymentResponse['data'] ?? null;
+            if (!is_array($paymentData) || (int) ($paymentData['orderCode'] ?? 0) !== $donationId) {
+                throw new RuntimeException('payOS status did not match the donation order.');
+            }
+
+            if (($paymentData['status'] ?? '') !== 'PAID') {
+                continue;
+            }
+            $paidAmount = $paymentData['amountPaid'] ?? null;
+            if (!is_numeric($paidAmount) || !is_finite((float) $paidAmount)
+                || number_format((float) $paidAmount, 2, '.', '') !== number_format((float) $order['amount'], 2, '.', '')) {
+                error_log('PayOS amount mismatch while syncing donation ' . $donationId . '.');
+                $payOsSync['failed']++;
+                continue;
+            }
+
+            $paymentTransactions = $paymentData['transactions'] ?? [];
+            $paymentTransaction = is_array($paymentTransactions[0] ?? null) ? $paymentTransactions[0] : [];
+            $transactionDate = $paymentTransaction['transactionDateTime'] ?? '';
+            $eventDate = is_string($transactionDate)
+                ? DateTimeImmutable::createFromFormat(
+                    '!Y-m-d H:i:s',
+                    $transactionDate,
+                    new DateTimeZone('Asia/Ho_Chi_Minh')
+                )
+                : false;
+            $dateErrors = DateTimeImmutable::getLastErrors();
+            if (!$eventDate || ($dateErrors !== false && ($dateErrors['warning_count'] || $dateErrors['error_count']))
+                || $eventDate->format('Y-m-d H:i:s') !== $transactionDate) {
+                $eventDate = new DateTimeImmutable('now', new DateTimeZone('Asia/Ho_Chi_Minh'));
+            }
+
+            $referenceCode = $paymentTransaction['reference'] ?? 'PAYOS-' . $donationId;
+            $bankName = $paymentTransaction['counterAccountBankName'] ?? 'PayOS bank transfer';
+            if (!is_string($referenceCode) || !is_string($bankName)) {
+                throw new RuntimeException('payOS returned invalid transaction details.');
+            }
+            if (recordPayOsPayment(
+                $db,
+                $donationId,
+                (float) $paidAmount,
+                $eventDate->format('Y-m-d H:i:s'),
+                $referenceCode,
+                $bankName
+            )) {
+                $payOsSync['queued']++;
+            }
+        } catch (Throwable $exception) {
+            $payOsSync['failed']++;
+            error_log('PayOS sync failed for donation ' . $donationId . ': ' . $exception->getMessage());
+            break;
+        }
+    }
+} catch (Throwable $exception) {
+    $payOsSync['failed']++;
+    error_log('Recent PayOS reconciliation failed: ' . $exception->getMessage());
+}
+
 $riskFilter = strtolower(trim((string) ($_GET['risk'] ?? '')));
 if (!in_array($riskFilter, ['high', 'medium', 'low'], true)) {
     $riskFilter = '';
@@ -138,6 +227,16 @@ $ch_colors = ['bank_transfer'=>['#dbeafe','#1447c0'],'e_wallet'=>['#dcfce7','#15
         </a>
     </div>
 </div>
+
+<?php if ($payOsSync['checked'] > 0 || $payOsSync['failed'] > 0): ?>
+<div class="alert <?= $payOsSync['failed'] > 0 ? 'alert-warning' : 'alert-info' ?> py-2" role="status">
+    Checked <?= (int) $payOsSync['checked'] ?> recent PayOS order(s);
+    <?= (int) $payOsSync['queued'] ?> paid payment(s) queued for finance verification.
+    <?php if ($payOsSync['failed'] > 0): ?>
+        <?= (int) $payOsSync['failed'] ?> order(s) could not be reconciled; check the application error log.
+    <?php endif; ?>
+</div>
+<?php endif; ?>
 
 <!-- Filter & Search Bar -->
 <div style="background:white;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">

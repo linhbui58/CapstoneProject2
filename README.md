@@ -98,7 +98,7 @@ return [
 
 The same `VIETQR_BANK_ID`, `VIETQR_BANK_NAME`, `VIETQR_ACCOUNT_NO`, and `VIETQR_ACCOUNT_NAME` PHP environment variables or constants are also supported; environment variables take precedence. Do not commit database credentials or the fund account configuration to the repository.
 
-Bank donations use payOS checkout. On InfinityFree free hosting, do not depend on incoming webhooks: the site's browser security blocks server-to-server callbacks. The donor's donation detail page instead asks the payOS API for the payment status; only a confirmed `PAID` status with an exact amount match creates a transaction waiting for finance staff verification.
+Bank donations use payOS checkout. On InfinityFree free hosting, do not depend on incoming webhooks: the site's browser security blocks server-to-server callbacks. The donor's donation detail page asks the payOS API for payment status. The Finance Staff pending page also checks up to five recent, unrecorded payOS orders (created within the last 24 hours) when opened, so a paid order can be recovered even if the donor does not return to the detail page. Only a confirmed `PAID` status with an exact amount match creates a transaction waiting for finance staff verification.
 
 Copy `config/payos.example.php` to `config/payos.php` on the server and add the payOS credentials from the payment channel:
 
