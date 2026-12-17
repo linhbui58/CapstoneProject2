@@ -11,10 +11,25 @@ if (!in_array($riskFilter, ['high', 'medium', 'low'], true)) {
     $riskFilter = '';
 }
 $search = trim((string) ($_GET['search'] ?? ''));
+$sort = strtolower(trim((string) ($_GET['sort'] ?? 'date_asc')));
+$dateSortExpression = 'COALESCE(t.transaction_date, t.created_at, d.created_at)';
+$sortOptions = [
+    'date_asc' => $dateSortExpression . ' ASC',
+    'date_desc' => $dateSortExpression . ' DESC',
+    'name_asc' => "CASE WHEN d.is_anonymous = 1 THEN 'Anonymous Donor' ELSE u.name END ASC",
+    'name_desc' => "CASE WHEN d.is_anonymous = 1 THEN 'Anonymous Donor' ELSE u.name END DESC",
+    'amount_asc' => 'd.amount ASC',
+    'amount_desc' => 'd.amount DESC',
+];
+if (!isset($sortOptions[$sort])) {
+    $sort = 'date_asc';
+}
+$sortOrder = $sortOptions[$sort];
 
 $sql = "
     SELECT t.*, d.amount, d.channel, d.payment_provider, d.message, d.is_anonymous,
            d.created_at AS donation_date, d.id AS donation_id,
+           $dateSortExpression AS effective_transaction_date,
            u.name AS donor_name, u.email AS donor_email, u.phone AS donor_phone,
            c.title AS campaign_title,
            " . transactionRiskSelectFields() . "
@@ -23,43 +38,44 @@ $sql = "
     JOIN users u ON d.donor_id = u.id
     LEFT JOIN campaigns c ON d.campaign_id = c.id
     WHERE t.verification_status = 'pending_verification'
-    ORDER BY t.created_at ASC
+    ORDER BY $sortOrder, t.id ASC
 ";
 
 $pendingResult = $db->query($sql);
+if (!$pendingResult) {
+    throw new RuntimeException('Unable to load pending transactions: ' . $db->error);
+}
 $allPending = [];
 $riskCounts = ['all' => 0, 'high' => 0, 'medium' => 0, 'low' => 0];
 
-if ($pendingResult) {
-    while ($row = $pendingResult->fetch_assoc()) {
-        $risk = calculateTransactionRisk($row);
-        $row['_risk'] = $risk;
-        $levelKey = strtolower($risk['level']);
-        $riskCounts['all']++;
-        if (isset($riskCounts[$levelKey])) {
-            $riskCounts[$levelKey]++;
-        }
+while ($row = $pendingResult->fetch_assoc()) {
+    $risk = calculateTransactionRisk($row);
+    $row['_risk'] = $risk;
+    $levelKey = strtolower($risk['level']);
+    $riskCounts['all']++;
+    if (isset($riskCounts[$levelKey])) {
+        $riskCounts[$levelKey]++;
+    }
 
-        if ($riskFilter !== '' && $levelKey !== $riskFilter) {
+    if ($riskFilter !== '' && $levelKey !== $riskFilter) {
+        continue;
+    }
+    if ($search !== '') {
+        $needle = mb_strtolower($search, 'UTF-8');
+        $haystack = mb_strtolower(
+            implode(' ', [
+                (string) ($row['reference_code'] ?? ''),
+                $row['is_anonymous'] ? 'anonymous donor' : (string) ($row['donor_name'] ?? ''),
+                (string) ($row['campaign_title'] ?? 'general donation'),
+                (string) ($row['bank_name'] ?? ''),
+            ]),
+            'UTF-8'
+        );
+        if (!str_contains($haystack, $needle)) {
             continue;
         }
-        if ($search !== '') {
-            $needle = mb_strtolower($search, 'UTF-8');
-            $haystack = mb_strtolower(
-                implode(' ', [
-                    (string) ($row['reference_code'] ?? ''),
-                    $row['is_anonymous'] ? 'anonymous donor' : (string) ($row['donor_name'] ?? ''),
-                    (string) ($row['campaign_title'] ?? 'general donation'),
-                    (string) ($row['bank_name'] ?? ''),
-                ]),
-                'UTF-8'
-            );
-            if (!str_contains($haystack, $needle)) {
-                continue;
-            }
-        }
-        $allPending[] = $row;
     }
+    $allPending[] = $row;
 }
 
 $count = count($allPending);
@@ -136,7 +152,7 @@ $ch_colors = ['bank_transfer'=>['#dbeafe','#1447c0'],'e_wallet'=>['#dcfce7','#15
         foreach ($riskTabs as [$val, $label, $cnt, $color, $bg, $border]):
             $active = $riskFilter === $val;
         ?>
-        <a href="?risk=<?= urlencode($val) ?><?= $search !== '' ? '&search=' . urlencode($search) : '' ?>"
+        <a href="?risk=<?= urlencode($val) ?><?= $search !== '' ? '&search=' . urlencode($search) : '' ?><?= $sort !== 'date_asc' ? '&sort=' . urlencode($sort) : '' ?>"
            style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:20px;font-size:.75rem;font-weight:700;border:1.5px solid <?= $active ? $border : '#e2e8f0' ?>;background:<?= $active ? $bg : 'white' ?>;color:<?= $active ? $color : '#64748b' ?>;text-decoration:none;">
             <?= $label ?>
             <span style="background:<?= $active ? 'rgba(255,255,255,.75)' : '#f1f5f9' ?>;color:<?= $active ? $color : '#64748b' ?>;padding:1px 7px;border-radius:10px;font-size:.66rem;font-weight:800;"><?= $cnt ?></span>
@@ -155,6 +171,15 @@ $ch_colors = ['bank_transfer'=>['#dbeafe','#1447c0'],'e_wallet'=>['#dcfce7','#15
                    placeholder="Reference, donor, bank..."
                    value="<?= htmlspecialchars($search, ENT_QUOTES, 'UTF-8') ?>">
         </div>
+        <select name="sort" aria-label="Sort pending transactions" onchange="this.form.submit()"
+                style="height:36px;padding:0 10px;border:1.5px solid #e2e8f0;border-radius:9px;background:white;color:#475569;font-size:.78rem;">
+            <option value="date_asc" <?= $sort === 'date_asc' ? 'selected' : '' ?>>Oldest transaction</option>
+            <option value="date_desc" <?= $sort === 'date_desc' ? 'selected' : '' ?>>Newest transaction</option>
+            <option value="name_asc" <?= $sort === 'name_asc' ? 'selected' : '' ?>>Donor name A–Z</option>
+            <option value="name_desc" <?= $sort === 'name_desc' ? 'selected' : '' ?>>Donor name Z–A</option>
+            <option value="amount_asc" <?= $sort === 'amount_asc' ? 'selected' : '' ?>>Amount: low to high</option>
+            <option value="amount_desc" <?= $sort === 'amount_desc' ? 'selected' : '' ?>>Amount: high to low</option>
+        </select>
         <button type="submit" style="height:36px;padding:0 14px;background:#1447c0;color:white;border:none;border-radius:9px;font-size:.78rem;font-weight:600;cursor:pointer;">
             Filter
         </button>
@@ -260,7 +285,7 @@ $ch_colors = ['bank_transfer'=>['#dbeafe','#1447c0'],'e_wallet'=>['#dcfce7','#15
                     ['Provider', '<span style="font-size:.72rem;font-weight:700;color:#475569;">'.htmlspecialchars($provider, ENT_QUOTES, 'UTF-8').'</span>'],
                     ['Campaign', '<span style="font-size:.76rem;color:#0f172a;font-weight:500;text-align:right;display:block;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'.htmlspecialchars($t['campaign_title'] ?? 'General Donation', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</span>'],
                     ['Bank',     '<span style="font-size:.76rem;font-weight:600;color:#1447c0;">'.htmlspecialchars($t['bank_name'] ?? '—', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</span>'],
-                    ['Txn Date', '<span style="font-size:.76rem;color:#475569;">'.formatDate($t['transaction_date'] ?: $t['created_at']).'</span>'],
+                    ['Txn Date', '<span style="font-size:.76rem;color:#475569;">'.formatDateTime($t['effective_transaction_date']).'</span>'],
                 ];
                 foreach ($rows as [$lbl, $val]): ?>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
