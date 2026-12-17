@@ -67,7 +67,7 @@ function getGeminiConfig(bool $required = true): array
 }
 
 /**
- * Execute a Gemini generateContent request and return the decoded JSON response.
+ * Execute a Gemini generateContent request with bounded retries for transient errors.
  */
 function callGeminiGenerateContent(array $requestPayload, int $timeoutSeconds = 60): array
 {
@@ -85,27 +85,55 @@ function callGeminiGenerateContent(array $requestPayload, int $timeoutSeconds = 
 
     $url = 'https://generativelanguage.googleapis.com/v1beta/models/'
         . rawurlencode($config['model']) . ':generateContent';
-    $handle = curl_init($url);
-    if ($handle === false) {
-        throw new RuntimeException('Unable to initialize the Gemini request.');
+    $maxAttempts = 3;
+    $retryableStatuses = [408, 429, 500, 502, 503, 504];
+    $deadline = microtime(true) + max(15, $timeoutSeconds);
+    $responseBody = false;
+    $curlError = '';
+    $httpStatus = 0;
+
+    for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+        $remainingSeconds = $deadline - microtime(true);
+        if ($remainingSeconds <= 0) {
+            break;
+        }
+
+        $attemptTimeout = max(1, (int) ceil($remainingSeconds));
+        $handle = curl_init($url);
+        if ($handle === false) {
+            throw new RuntimeException('Unable to initialize the Gemini request.');
+        }
+
+        curl_setopt_array($handle, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $requestBody,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'x-goog-api-key: ' . $config['api_key'],
+            ],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => min(10, $attemptTimeout),
+            CURLOPT_TIMEOUT => $attemptTimeout,
+        ]);
+
+        $responseBody = curl_exec($handle);
+        $curlError = curl_error($handle);
+        $httpStatus = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
+        curl_close($handle);
+
+        if ($responseBody === false
+            || !in_array($httpStatus, $retryableStatuses, true)
+            || $attempt === $maxAttempts) {
+            break;
+        }
+
+        error_log('Gemini returned transient HTTP ' . $httpStatus . '; retry attempt ' . ($attempt + 1) . '.');
+        $delayMicroseconds = (500000 * (2 ** ($attempt - 1))) + random_int(0, 250000);
+        if (microtime(true) + ($delayMicroseconds / 1000000) >= $deadline) {
+            break;
+        }
+        usleep($delayMicroseconds);
     }
-
-    curl_setopt_array($handle, [
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $requestBody,
-        CURLOPT_HTTPHEADER => [
-            'Content-Type: application/json',
-            'x-goog-api-key: ' . $config['api_key'],
-        ],
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT => max(15, $timeoutSeconds),
-    ]);
-
-    $responseBody = curl_exec($handle);
-    $curlError = curl_error($handle);
-    $httpStatus = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
-    curl_close($handle);
 
     if ($responseBody === false) {
         error_log('Gemini request failed: ' . $curlError);
@@ -137,6 +165,9 @@ function callGeminiGenerateContent(array $requestPayload, int $timeoutSeconds = 
         }
         if ($httpStatus === 429) {
             throw new RuntimeException('Gemini quota or rate limit reached. Check the Google AI quota and try again later.');
+        }
+        if ($httpStatus === 503) {
+            throw new RuntimeException('Gemini is temporarily unavailable after retrying. Please try again shortly.');
         }
         throw new RuntimeException('Gemini returned HTTP ' . $httpStatus . '.');
     }

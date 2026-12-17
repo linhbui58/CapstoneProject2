@@ -123,6 +123,8 @@ setx GEMINI_API_KEY "your_gemini_api_key"
 
 The default model is `gemini-3.8-flash`; optionally set `GEMINI_MODEL` to another supported Gemini model. Campaign staff should not submit donor details or other sensitive personal information in campaign ideas. The idea text and generation instructions are sent to Google; no application database records are included.
 
+Gemini requests retry transient HTTP 408, 429, 500, 502, 503, and 504 responses up to three attempts with bounded exponential backoff.
+
 For FTP deployments, `config/gemini.php` is excluded. Configure `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in the hosting PHP environment, or create the private `config/gemini.php` directly on the server. Never commit the API key.
 
 Before using the feature, select the application's database in phpMyAdmin and import `database/migrations/20261208_campaign_ai_plans.sql`. The migration creates a separate table for AI campaign planning and review data; it does not modify existing campaign rows. Generated campaigns remain drafts until a manager approves them from **AI Campaign Reviews**.
