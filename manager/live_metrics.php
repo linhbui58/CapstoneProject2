@@ -51,6 +51,39 @@ function managerLiveChartRows(mysqli $db, string $interval): array
     return $chart;
 }
 
+function managerLiveRecentDonations(mysqli $db): array
+{
+    $result = $db->query(
+        "SELECT d.id, d.amount, d.status, d.is_anonymous, d.created_at,
+                u.name AS donor_name, c.title AS campaign_title
+         FROM donations d
+         JOIN users u ON u.id = d.donor_id
+         LEFT JOIN campaigns c ON c.id = d.campaign_id
+         ORDER BY d.created_at DESC, d.id DESC
+         LIMIT 7"
+    );
+    if (!$result) {
+        throw new RuntimeException('Unable to load recent donations: ' . $db->error);
+    }
+
+    $donations = [];
+    while ($row = $result->fetch_assoc()) {
+        $isAnonymous = (int) $row['is_anonymous'] === 1;
+        $donations[] = [
+            'id' => (int) $row['id'],
+            'donor_name' => $isAnonymous ? null : (string) $row['donor_name'],
+            'is_anonymous' => $isAnonymous,
+            'campaign_title' => $row['campaign_title'] !== null ? (string) $row['campaign_title'] : null,
+            'amount' => (float) $row['amount'],
+            'status' => (string) $row['status'],
+            'created_at' => (string) $row['created_at'],
+        ];
+    }
+    $result->free();
+
+    return $donations;
+}
+
 try {
     $db = getApplicationDB();
     require_once dirname(__DIR__) . '/includes/kpi_helper.php';
@@ -84,6 +117,7 @@ try {
         $channels['amounts'][] = (float) $row['total'];
     }
     $channelsResult->free();
+    $recentDonations = managerLiveRecentDonations($db);
 
     $totalDonors = (int) $totals['total_donors'];
     $recurringDonors = (int) $totals['recurring_donors'];
@@ -96,6 +130,7 @@ try {
 
     echo json_encode([
         'updated_at' => date(DATE_ATOM),
+        'recent_donations' => $recentDonations,
         'dashboard' => [
             'total_raised' => (float) $totals['total_raised'],
             'total_donors' => $totalDonors,

@@ -33,7 +33,7 @@ if($channels) while($c=$channels->fetch_assoc()){$ch_labels[]=ucfirst(str_replac
 $top_camps=$db->query("SELECT id,title,target_amount,raised_amount,status, ROUND((raised_amount/target_amount)*100,1) as pct FROM campaigns ORDER BY raised_amount DESC LIMIT 5");
 
 // Recent donations
-$recent=$db->query("SELECT d.*,u.name as donor_name,c.title as camp_title FROM donations d JOIN users u ON d.donor_id=u.id LEFT JOIN campaigns c ON d.campaign_id=c.id ORDER BY d.created_at DESC LIMIT 7");
+$recent=$db->query("SELECT d.*,u.name as donor_name,c.title as camp_title FROM donations d JOIN users u ON d.donor_id=u.id LEFT JOIN campaigns c ON d.campaign_id=c.id ORDER BY d.created_at DESC,d.id DESC LIMIT 7");
 
 // Top donors
 $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt FROM donations d JOIN users u ON d.donor_id=u.id WHERE d.status='verified' GROUP BY d.donor_id ORDER BY total DESC LIMIT 5");
@@ -233,7 +233,7 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
                 <th style="padding:8px 14px;font-size:.63rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#94a3b8;border-bottom:1px solid #f1f5f9;text-align:left;white-space:nowrap;"><?= $h ?></th>
                 <?php endforeach; ?>
             </tr></thead>
-            <tbody>
+            <tbody id="manager-recent-donations">
             <?php if($recent&&$recent->num_rows>0): while($r=$recent->fetch_assoc()):
                 [$s_bg,$s_co] = match($r['status']){
                     'verified'=>['#dcfce7','#15803d'],
@@ -241,7 +241,7 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
                     default   =>['#fef9c3','#854d0e'],
                 };
             ?>
-            <tr style="border-bottom:1px solid #f9fafb;" onmouseover="this.style.background='#fafbff'" onmouseout="this.style.background='white'">
+            <tr data-donation-id="<?= (int) $r['id'] ?>" data-donation-status="<?= htmlspecialchars((string) $r['status'], ENT_QUOTES, 'UTF-8') ?>" style="border-bottom:1px solid #f9fafb;" onmouseover="this.style.background='#fafbff'" onmouseout="this.style.background='white'">
                 <td style="padding:10px 14px;">
                     <div style="display:flex;align-items:center;gap:7px;">
                         <div style="width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,#3b82f6,#1447c0);display:flex;align-items:center;justify-content:center;font-size:.62rem;font-weight:800;color:white;flex-shrink:0;">
@@ -258,12 +258,12 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
                     <span style="font-size:.66rem;color:#94a3b8;"> VND</span>
                 </td>
                 <td style="padding:10px 14px;">
-                    <span style="background:<?= $s_bg ?>;color:<?= $s_co ?>;padding:2px 8px;border-radius:20px;font-size:.67rem;font-weight:700;"><?= ucfirst($r['status']) ?></span>
+                    <span data-donation-status-label style="background:<?= $s_bg ?>;color:<?= $s_co ?>;padding:2px 8px;border-radius:20px;font-size:.67rem;font-weight:700;"><?= ucfirst($r['status']) ?></span>
                 </td>
                 <td style="padding:10px 14px;font-size:.72rem;color:#94a3b8;white-space:nowrap;"><?= formatDate($r['created_at']) ?></td>
             </tr>
             <?php endwhile; else: ?>
-            <tr><td colspan="5" style="padding:32px;text-align:center;color:#94a3b8;font-size:.79rem;">No donations yet</td></tr>
+            <tr data-empty-state="true"><td colspan="5" style="padding:32px;text-align:center;color:#94a3b8;font-size:.79rem;">No donations yet</td></tr>
             <?php endif; ?>
             </tbody>
         </table>
@@ -343,6 +343,6 @@ const ctx2=document.getElementById('channelChart');
 if(ctx2){window.managerLiveCharts.channels=new Chart(ctx2,{type:'doughnut',data:{labels:<?= json_encode($ch_labels) ?>,datasets:[{data:<?= json_encode($ch_data) ?>,backgroundColor:['#1447c0','#15803d','#d97706','#7c3aed','#0f766e'],borderWidth:2,borderColor:'#fff',hoverOffset:4}]},options:{responsive:true,cutout:'65%',plugins:{legend:{position:'bottom',labels:{boxWidth:9,padding:10,color:'#64748b'}}}}})}
 <?php endif; ?>
 </script>
-<script src="<?= SITE_URL ?>/assets/js/manager-live-metrics.js"></script>
+<script src="<?= SITE_URL ?>/assets/js/manager-live-metrics.js?v=<?= (int) filemtime(__DIR__ . '/../assets/js/manager-live-metrics.js') ?>"></script>
 
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>
