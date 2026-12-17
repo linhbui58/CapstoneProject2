@@ -89,6 +89,7 @@ try {
             error_log('PayOS sync failed for donation ' . $donationId . ': ' . $exception->getMessage());
             break;
         }
+    }
 } catch (Throwable $exception) {
     $payOsSync['failed']++;
     error_log('Recent PayOS reconciliation failed: ' . $exception->getMessage());
