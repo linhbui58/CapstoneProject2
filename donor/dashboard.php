@@ -17,7 +17,7 @@ $db->query("ALTER TABLE donations ADD COLUMN IF NOT EXISTS frequency ENUM('one_t
 $recurring_count = (int)$db->query("SELECT COUNT(*) as c FROM donations WHERE donor_id=$uid AND frequency != 'one_time' AND status='verified'")->fetch_assoc()['c'];
 $is_recurring_donor = $recurring_count > 0;
 
-// Recent donations
+// Recent donations check
 $recent = $db->query("
     SELECT d.*, c.title as campaign_title
     FROM donations d
