@@ -287,6 +287,7 @@ $campaign_status_styles = [
     <div>
         <h1>Fundraising Report</h1>
         <p>All-time verified fundraising totals and campaign performance</p>
+        <div id="manager-live-status" role="status" aria-live="polite" style="color:#667085;font-size:.68rem;">Live updates every 30 seconds</div>
     </div>
     <div class="d-flex align-items-end gap-3">
         <div class="report-meta">Generated <?= date('d M Y') ?><br>Figures include verified donations</div>
@@ -320,6 +321,9 @@ $kpi_cards = [
     [
         'icon'    => 'bi-trophy-fill',
         'value'   => $coreTargetValue === null ? 'Unavailable' : number_format($coreTargetValue, 1) . '%',
+        'metric'  => 'report.target.value',
+        'format'  => 'percent',
+        'key'     => 'target',
         'label'   => 'Campaign Target Attainment',
         'sub'     => $reached_target . ' of ' . $total_camps_eval . ' active/completed campaigns with raised_amount >= target_amount',
         'color'   => '#15803d',
@@ -331,6 +335,9 @@ $kpi_cards = [
     [
         'icon'    => 'bi-arrow-repeat',
         'value'   => $coreRetentionValue === null ? 'Unavailable' : number_format($coreRetentionValue, 1) . '%',
+        'metric'  => 'report.retention.value',
+        'format'  => 'percent',
+        'key'     => 'retention',
         'label'   => 'Donor Retention Rate',
         'sub'     => $repeat_donors . ' of ' . $total_donors . ' verified donors with >1 verified donation',
         'color'   => '#1447c0',
@@ -342,6 +349,9 @@ $kpi_cards = [
     [
         'icon'    => 'bi-currency-exchange',
         'value'   => $coreAvgValue === null ? 'Unavailable' : formatCurrency($coreAvgValue),
+        'metric'  => 'report.average_donation',
+        'format'  => 'currency',
+        'key'     => 'average',
         'label'   => 'Average Donation Value',
         'sub'     => 'Verified donation amount ÷ verified donation count',
         'color'   => '#d97706',
@@ -353,6 +363,9 @@ $kpi_cards = [
     [
         'icon'    => 'bi-envelope-check-fill',
         'value'   => $coreVerificationValue === null ? 'Unavailable' : number_format($coreVerificationValue, 1) . 'h',
+        'metric'  => 'report.verification.value',
+        'format'  => 'hours',
+        'key'     => 'verification',
         'label'   => 'Verification & Acknowledgement Turnaround',
         'sub'     => 'Donation created → transaction verified; '
             . ($coreKpis['email_available']
@@ -368,6 +381,9 @@ $kpi_cards = [
     [
         'icon'    => 'bi-pie-chart-fill',
         'value'   => $coreTransparencyValue === null ? 'Unavailable' : number_format($coreTransparencyValue, 1) . '%',
+        'metric'  => 'report.transparency.value',
+        'format'  => 'percent',
+        'key'     => 'transparency',
         'label'   => 'Fund-Utilization Transparency Rate',
         'sub'     => formatCurrency((float)$coreKpis['util_ev_total']) . ' with evidence ÷ ' . formatCurrency((float)$coreKpis['util_spent_total']) . ' disbursed',
         'color'   => '#7c3aed',
@@ -390,7 +406,7 @@ $kpi_cards = [
         <i class="bi <?= $kpi['icon'] ?>" style="color:white;font-size:.95rem;"></i>
     </div>
     <!-- Value -->
-    <div style="font-size:1.9rem;font-weight:800;color:<?= $kpi['color'] ?>;letter-spacing:-.04em;line-height:1;margin-bottom:4px;">
+    <div data-live-metric="<?= $kpi['metric'] ?>" data-live-format="<?= $kpi['format'] ?>" style="font-size:1.9rem;font-weight:800;color:<?= $kpi['color'] ?>;letter-spacing:-.04em;line-height:1;margin-bottom:4px;">
         <?= $kpi['value'] ?>
     </div>
     <!-- Label -->
@@ -399,7 +415,25 @@ $kpi_cards = [
     </div>
     <!-- Sub -->
     <div style="font-size:.68rem;color:#6b7280;line-height:1.4;">
-        <?= $kpi['sub'] ?>
+        <?php if ($kpi['key'] === 'target'): ?>
+            <span data-live-metric="report.target.reached" data-live-format="number"><?= $reached_target ?></span> of <span data-live-metric="report.target.evaluated" data-live-format="number"><?= $total_camps_eval ?></span> active/completed campaigns with raised_amount >= target_amount
+        <?php elseif ($kpi['key'] === 'retention'): ?>
+            <span data-live-metric="report.retention.repeat_donors" data-live-format="number"><?= $repeat_donors ?></span> of <span data-live-metric="report.retention.total_donors" data-live-format="number"><?= $total_donors ?></span> verified donors with &gt;1 verified donation
+        <?php elseif ($kpi['key'] === 'verification'): ?>
+            Donation created → transaction verified;
+            <?php if ($coreKpis['email_available']): ?>
+                <span data-live-metric="report.verification.ack_count" data-live-format="number"><?= (int)$coreKpis['ack_count'] ?></span> successful thank-you email logs
+                <?php if ($coreAck['available']): ?>
+                    (avg. <span data-live-metric="report.verification.ack_hours" data-live-format="hours"><?= number_format((float)$coreAck['value'], 1) ?>h</span> after verification)
+                <?php endif; ?>
+            <?php else: ?>
+                email_logs unavailable for acknowledgement cross-check
+            <?php endif; ?>
+        <?php elseif ($kpi['key'] === 'transparency'): ?>
+            <span data-live-metric="report.transparency.evidence_total" data-live-format="currency"><?= formatCurrency((float)$coreKpis['util_ev_total']) ?></span> with evidence ÷ <span data-live-metric="report.transparency.spent_total" data-live-format="currency"><?= formatCurrency((float)$coreKpis['util_spent_total']) ?></span> disbursed
+        <?php else: ?>
+            <?= $kpi['sub'] ?>
+        <?php endif; ?>
     </div>
     <!-- Trend dot -->
     <div style="position:absolute;top:16px;right:16px;">
@@ -420,16 +454,16 @@ $kpi_cards = [
 <section class="report-summary" aria-label="Fundraising summary">
     <div>
         <div class="report-summary-label">Total funds raised</div>
-        <div class="report-summary-total"><?= formatCurrency($total_raised) ?></div>
+        <div class="report-summary-total" data-live-metric="report.total_raised" data-live-format="currency"><?= formatCurrency($total_raised) ?></div>
         <div class="report-summary-note">From donations verified by the finance team</div>
     </div>
     <div class="report-summary-details">
         <div class="report-summary-detail">
-            <strong><?= number_format((int)$total_donors) ?></strong>
+            <strong data-live-metric="report.total_donors" data-live-format="number"><?= number_format((int)$total_donors) ?></strong>
             <span>Donors</span>
         </div>
         <div class="report-summary-detail">
-            <strong><?= (int)$active_campaigns ?> of <?= (int)$total_campaigns ?></strong>
+            <strong><span data-live-metric="report.active_campaigns" data-live-format="number"><?= (int)$active_campaigns ?></span> of <span data-live-metric="report.total_campaigns" data-live-format="number"><?= (int)$total_campaigns ?></span></strong>
             <span>Active campaigns</span>
         </div>
     </div>
@@ -623,13 +657,14 @@ $kpi_cards = [
 
 <script src="<?= SITE_URL ?>/assets/js/chart.umd.min.js"></script>
 <script>
+window.managerLiveCharts = window.managerLiveCharts || {};
 // Monthly bar chart
 <?php if (!empty($m_labels)): ?>
 try {
 (function () {
     var ctx = document.getElementById('monthlyChart');
     if (!ctx) { console.error('[Reports] monthlyChart canvas NOT FOUND'); return; }
-    new Chart(ctx, {
+    window.managerLiveCharts.reportMonthly = new Chart(ctx, {
         type: 'bar',
         data: {
             labels: <?= json_encode($m_labels) ?>,
@@ -681,7 +716,7 @@ try {
 (function () {
     var ctx = document.getElementById('channelChart');
     if (!ctx) { console.error('[Reports] channelChart canvas NOT FOUND'); return; }
-    new Chart(ctx, {
+    window.managerLiveCharts.channels = new Chart(ctx, {
         type: 'doughnut',
         data: {
             labels: <?= json_encode($ch_labels) ?>,
@@ -703,5 +738,6 @@ try {
 } catch(e) { console.error('[Reports] channelChart error:', e); }
 <?php endif; ?>
 </script>
+<script src="<?= SITE_URL ?>/assets/js/manager-live-metrics.js"></script>
 
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>

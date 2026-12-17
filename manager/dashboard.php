@@ -105,6 +105,7 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
             <i class="bi bi-grid-fill" style="color:#ef4444;font-size:1rem;"></i>Dashboard
         </h1>
         <p style="color:#64748b;font-size:.79rem;margin:0;">Fundraising performance overview — <?= date('F Y') ?></p>
+        <div id="manager-live-status" role="status" aria-live="polite" style="margin-top:5px;color:#64748b;font-size:.68rem;">Live updates every 30 seconds</div>
     </div>
     <a class="manager-dashboard-report-link" href="<?= SITE_URL ?>/manager/reports.php"
        style="display:inline-flex;align-items:center;gap:6px;padding:9px 18px;background:linear-gradient(135deg,#1447c0,#0d2157);color:white;border-radius:10px;font-weight:700;font-size:.82rem;box-shadow:0 3px 10px rgba(20,71,192,.25);text-decoration:none;white-space:nowrap;transition:all .18s;flex-shrink:0;"
@@ -117,21 +118,21 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
 <div class="manager-dashboard-kpis" style="display:grid;grid-template-columns:repeat(6,1fr);gap:13px;margin-bottom:22px;">
     <?php
     $kpis = [
-        [number_format($total_raised/1000000,1).'M VND','Total Raised',       'bi-cash-stack',          '#dbeafe','#1447c0'],
-        [$total_donors,                                  'Total Donors',        'bi-people-fill',          '#dcfce7','#15803d'],
-        [$active_camp,                                   'Active Campaigns',    'bi-megaphone-fill',       '#ede9fe','#7c3aed'],
-        [$pending_verif,                                 'Pending Verify',      'bi-clock-fill',           '#fef9c3','#d97706'],
-        [$total_donat,                                   'Total Donations',     'bi-receipt',              '#ccfbf1','#0f766e'],
-        [number_format($total_alloc/1000000,1).'M VND', 'Funds Allocated',     'bi-pie-chart-fill',       '#fed7aa','#c2410c'],
+        [number_format($total_raised/1000000,1).'M VND','Total Raised',       'bi-cash-stack',          '#dbeafe','#1447c0','total_raised','million'],
+        [$total_donors,                                  'Total Donors',        'bi-people-fill',          '#dcfce7','#15803d','total_donors','number'],
+        [$active_camp,                                   'Active Campaigns',    'bi-megaphone-fill',       '#ede9fe','#7c3aed','active_campaigns','number'],
+        [$pending_verif,                                 'Pending Verify',      'bi-clock-fill',           '#fef9c3','#d97706','pending_verifications','number'],
+        [$total_donat,                                   'Total Donations',     'bi-receipt',              '#ccfbf1','#0f766e','total_donations','number'],
+        [number_format($total_alloc/1000000,1).'M VND', 'Funds Allocated',     'bi-pie-chart-fill',       '#fed7aa','#c2410c','total_allocated','million'],
     ];
-    foreach($kpis as [$val,$lbl,$ic,$bg,$color]): ?>
+    foreach($kpis as [$val,$lbl,$ic,$bg,$color,$metric,$format]): ?>
     <div class="manager-dashboard-kpi" style="background:white;border:1px solid #e2e8f0;border-radius:14px;padding:16px 14px;box-shadow:0 1px 4px rgba(0,0,0,.04);transition:all .2s;"
          onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 6px 18px rgba(0,0,0,.08)'"
          onmouseout="this.style.transform='none';this.style.boxShadow='0 1px 4px rgba(0,0,0,.04)'">
         <div class="manager-dashboard-kpi-icon" style="width:38px;height:38px;border-radius:10px;background:<?= $bg ?>;display:flex;align-items:center;justify-content:center;margin-bottom:10px;">
             <i class="bi <?= $ic ?>" style="color:<?= $color ?>;font-size:.95rem;"></i>
         </div>
-        <div class="manager-dashboard-kpi-value" style="font-size:1.1rem;font-weight:800;color:#0f172a;letter-spacing:-.02em;line-height:1.1;margin-bottom:4px;"><?= $val ?></div>
+        <div class="manager-dashboard-kpi-value" data-live-metric="dashboard.<?= $metric ?>" data-live-format="<?= $format ?>" style="font-size:1.1rem;font-weight:800;color:#0f172a;letter-spacing:-.02em;line-height:1.1;margin-bottom:4px;"><?= $val ?></div>
         <div class="manager-dashboard-kpi-label" style="font-size:.64rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#94a3b8;"><?= $lbl ?></div>
     </div>
     <?php endforeach; ?>
@@ -146,17 +147,17 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
     $transparencyKpi = $coreKpis['kpis']['fund_transparency'];
     $verificationKpi = $coreKpis['kpis']['verification_turnaround'];
     $coreSummary = [
-        [$targetKpi['available'] ? number_format((float)$targetKpi['value'],1).'%' : 'Unavailable', 'Campaign Target', 'bi-trophy-fill'],
-        [$retentionKpi['available'] ? number_format((float)$retentionKpi['value'],1).'%' : 'Unavailable', 'Donor Retention', 'bi-arrow-repeat'],
-        [$avgKpi['available'] ? formatCurrency((float)$avgKpi['value']) : 'Unavailable', 'Average Donation', 'bi-currency-exchange'],
-        [$transparencyKpi['available'] ? number_format((float)$transparencyKpi['value'],1).'%' : 'Unavailable', 'Fund Transparency', 'bi-pie-chart-fill'],
-        [$verificationKpi['available'] ? number_format((float)$verificationKpi['value'],1).'h' : 'Unavailable', 'Verification & ACK', 'bi-envelope-check-fill'],
+        [$targetKpi['available'] ? number_format((float)$targetKpi['value'],1).'%' : 'Unavailable', 'Campaign Target', 'bi-trophy-fill', 'core.target_attainment', 'percent'],
+        [$retentionKpi['available'] ? number_format((float)$retentionKpi['value'],1).'%' : 'Unavailable', 'Donor Retention', 'bi-arrow-repeat', 'core.donor_retention', 'percent'],
+        [$avgKpi['available'] ? formatCurrency((float)$avgKpi['value']) : 'Unavailable', 'Average Donation', 'bi-currency-exchange', 'core.average_donation', 'currency'],
+        [$transparencyKpi['available'] ? number_format((float)$transparencyKpi['value'],1).'%' : 'Unavailable', 'Fund Transparency', 'bi-pie-chart-fill', 'core.fund_transparency', 'percent'],
+        [$verificationKpi['available'] ? number_format((float)$verificationKpi['value'],1).'h' : 'Unavailable', 'Verification & ACK', 'bi-envelope-check-fill', 'core.verification_turnaround', 'hours'],
     ];
-    foreach ($coreSummary as [$value,$label,$icon]): ?>
+    foreach ($coreSummary as [$value,$label,$icon,$metric,$format]): ?>
     <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;display:flex;align-items:center;gap:9px;min-width:0;">
         <i class="bi <?= $icon ?>" style="color:#2455a6;font-size:.9rem;"></i>
         <div style="min-width:0;">
-            <div style="font-size:.78rem;font-weight:800;color:#263b54;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?></div>
+            <div data-live-metric="dashboard.<?= $metric ?>" data-live-format="<?= $format ?>" style="font-size:.78rem;font-weight:800;color:#263b54;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?></div>
             <div style="font-size:.57rem;font-weight:700;text-transform:uppercase;letter-spacing:.045em;color:#94a3b8;"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></div>
         </div>
     </div>
@@ -168,7 +169,7 @@ $top_donors=$db->query("SELECT u.name,SUM(d.amount) as total,COUNT(d.id) as cnt 
     <div class="manager-dashboard-recurring-copy" style="display:flex;align-items:center;gap:12px;">
         <div class="manager-dashboard-recurring-icon" aria-hidden="true"><i class="bi bi-arrow-repeat"></i></div>
         <div>
-            <div class="manager-dashboard-recurring-title" style="font-size:.86rem;font-weight:700;color:#15803d;">Recurring Donor Rate: <strong><?= $recurring_donor_pct ?>%</strong> (<?= $recurring_donors_count ?> of <?= $total_donors ?> donors)</div>
+            <div class="manager-dashboard-recurring-title" style="font-size:.86rem;font-weight:700;color:#15803d;">Recurring Donor Rate: <strong data-live-metric="dashboard.recurring_donor_rate" data-live-format="percent"><?= $recurring_donor_pct ?>%</strong> (<span data-live-metric="dashboard.recurring_donors" data-live-format="number"><?= $recurring_donors_count ?></span> of <span data-live-metric="dashboard.total_donors" data-live-format="number"><?= $total_donors ?></span> donors)</div>
             <div class="manager-dashboard-recurring-description" style="font-size:.73rem;color:#16a34a;margin-top:2px;">Donors who have committed to monthly, quarterly, or yearly giving — key donor retention KPI</div>
         </div>
     </div>
@@ -332,14 +333,16 @@ Chart.defaults.font.family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,H
 Chart.defaults.font.size=11;
 
 // Monthly bar
+window.managerLiveCharts = window.managerLiveCharts || {};
 const ctx1=document.getElementById('monthlyChart');
-if(ctx1){new Chart(ctx1,{type:'bar',data:{labels:<?= json_encode($m_labels) ?>,datasets:[{label:'Donations (VND)',data:<?= json_encode($m_amounts) ?>,backgroundColor:'rgba(20,71,192,.7)',borderColor:'#1447c0',borderWidth:0,borderRadius:6,yAxisID:'y'},{label:'Count',data:<?= json_encode($m_counts) ?>,type:'line',borderColor:'#ef4444',backgroundColor:'rgba(239,68,68,.08)',borderWidth:2,pointRadius:4,pointBackgroundColor:'#ef4444',tension:.35,yAxisID:'y1'}]},options:{responsive:true,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'top',labels:{boxWidth:9,padding:12,color:'#64748b'}}},scales:{x:{grid:{display:false},ticks:{color:'#94a3b8'}},y:{beginAtZero:true,grid:{color:'rgba(0,0,0,.04)'},ticks:{color:'#94a3b8',callback:v=>new Intl.NumberFormat('vi-VN',{notation:'compact'}).format(v)}},y1:{beginAtZero:true,position:'right',grid:{drawOnChartArea:false},ticks:{color:'#94a3b8'}}}}})}
+if(ctx1){window.managerLiveCharts.dashboardMonthly=new Chart(ctx1,{type:'bar',data:{labels:<?= json_encode($m_labels) ?>,datasets:[{label:'Donations (VND)',data:<?= json_encode($m_amounts) ?>,backgroundColor:'rgba(20,71,192,.7)',borderColor:'#1447c0',borderWidth:0,borderRadius:6,yAxisID:'y'},{label:'Count',data:<?= json_encode($m_counts) ?>,type:'line',borderColor:'#ef4444',backgroundColor:'rgba(239,68,68,.08)',borderWidth:2,pointRadius:4,pointBackgroundColor:'#ef4444',tension:.35,yAxisID:'y1'}]},options:{responsive:true,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'top',labels:{boxWidth:9,padding:12,color:'#64748b'}}},scales:{x:{grid:{display:false},ticks:{color:'#94a3b8'}},y:{beginAtZero:true,grid:{color:'rgba(0,0,0,.04)'},ticks:{color:'#94a3b8',callback:v=>new Intl.NumberFormat('vi-VN',{notation:'compact'}).format(v)}},y1:{beginAtZero:true,position:'right',grid:{drawOnChartArea:false},ticks:{color:'#94a3b8'}}}}})}
 
 // Doughnut
 <?php if(!empty($ch_labels)): ?>
 const ctx2=document.getElementById('channelChart');
-if(ctx2){new Chart(ctx2,{type:'doughnut',data:{labels:<?= json_encode($ch_labels) ?>,datasets:[{data:<?= json_encode($ch_data) ?>,backgroundColor:['#1447c0','#15803d','#d97706','#7c3aed','#0f766e'],borderWidth:2,borderColor:'#fff',hoverOffset:4}]},options:{responsive:true,cutout:'65%',plugins:{legend:{position:'bottom',labels:{boxWidth:9,padding:10,color:'#64748b'}}}}})}
+if(ctx2){window.managerLiveCharts.channels=new Chart(ctx2,{type:'doughnut',data:{labels:<?= json_encode($ch_labels) ?>,datasets:[{data:<?= json_encode($ch_data) ?>,backgroundColor:['#1447c0','#15803d','#d97706','#7c3aed','#0f766e'],borderWidth:2,borderColor:'#fff',hoverOffset:4}]},options:{responsive:true,cutout:'65%',plugins:{legend:{position:'bottom',labels:{boxWidth:9,padding:10,color:'#64748b'}}}}})}
 <?php endif; ?>
 </script>
+<script src="<?= SITE_URL ?>/assets/js/manager-live-metrics.js"></script>
 
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>
